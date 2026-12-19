@@ -23,10 +23,10 @@ export async function migrateApiKeysToHash(db) {
   const keys = await db.apikeys.find({})
   let migrated = 0
   for (const doc of keys) {
-    if (doc.key && doc.key.length !== 64) {
+    if (doc.key && !/^[0-9a-f]{64}$/i.test(doc.key)) {
       await db.apikeys.update(
         { _id: doc._id },
-        { $set: { key: hashApiKey(doc.key) } }
+        { $set: { key: hashApiKey(doc.key), keyPrefix: doc.keyPrefix || doc.key.slice(0, 7) } }
       )
       migrated++
     }

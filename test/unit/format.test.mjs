@@ -4,11 +4,19 @@ import { replaceTemplateVariables } from '../../server/notification/template.js'
 import { importUrls, readImportEvents } from '../../shared/importEvents.js'
 import { formatMediaLink } from '../../shared/mediaLinks.js'
 import { normalizeExtension, nameFromUrl } from '../../shared/mediaFormats.js'
+import { escapeMarkdown } from '../../server/notification/template.js'
 
-test('别名与无后缀 URL', () => {
+test('别名、后缀与 MIME 修正', () => {
   assert.equal(normalizeExtension('JPEG'), 'jpg')
   assert.equal(normalizeExtension('.tif'), 'tiff')
   assert.equal(nameFromUrl(new URL('https://example.org/download?id=1'), 'image/png'), 'download.png')
+  assert.equal(nameFromUrl(new URL('https://cdn.example.com/photo.jpg?format=webp'), 'image/webp'), 'photo.webp')
+  assert.equal(nameFromUrl(new URL('https://example.com/file.v2'), 'image/png'), 'file.png')
+  assert.equal(nameFromUrl(new URL('https://example.com/avatar'), 'image/heic'), 'avatar')
+})
+test('Telegram Markdown 转义反斜杠与括号', () => {
+  assert.equal(escapeMarkdown('https://example.com/a(1).png'), 'https://example.com/a\\(1\\).png')
+  assert.equal(escapeMarkdown('test\\'), 'test\\\\')
 })
 test('站点地址优先，私有图片不生成公开嵌入', () => {
   const item = { originalName: '猫', viewUrl: 'https://example.org/view/x', fullUrl: 'https://example.org/i/x.png' }

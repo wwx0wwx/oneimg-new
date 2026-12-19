@@ -11,9 +11,15 @@ const CIPHER = 'aes-256-gcm'
 const MARKER = 'enc:v1:'
 
 let cachedKey
+let warnedDerived = false
 async function getMasterKey() {
   if (cachedKey) return cachedKey
-  const source = process.env.ONEIMG_SECRET_KEY?.trim() ||
+  const envKey = process.env.ONEIMG_SECRET_KEY?.trim()
+  if (!envKey && process.env.NODE_ENV === 'production' && !warnedDerived) {
+    warnedDerived = true
+    console.warn('[SecretBox] 未设置 ONEIMG_SECRET_KEY，当前使用数据库内的 jwtSecret 派生加密密钥（建议生产环境单独配置环境变量）')
+  }
+  const source = envKey ||
     (await db.settings.findOne({ key: 'jwtSecret' }))?.value || process.env.JWT_SECRET?.trim()
   if (!source) throw Error('缺少可用的主密钥源')
   cachedKey = crypto.scryptSync(source, 'oneimg-secret-box', 32)

@@ -6,7 +6,7 @@ import { getUploadPolicy, processingToFlat } from '../../utils/uploadPolicy.js'
 import { checkRateLimit } from '../../utils/rateLimit.js'
 import { isBlacklisted } from '../../utils/ipBlacklist.js'
 
-async function downloadAndSaveMedia({ event, url, uploadConfig, owner, ownerRole, mediaConfig, enableModeration }) {
+async function downloadAndSaveMedia({ event, url, uploadConfig, owner, ownerRole, mediaConfig, enableModeration, signal }) {
   return await importMediaFromUrl({
     event,
     url,
@@ -15,7 +15,8 @@ async function downloadAndSaveMedia({ event, url, uploadConfig, owner, ownerRole
     uploadedByType: 'url',
     visibility: mediaConfig.defaultUserVisibility || 'private',
     uploadConfig,
-    enableModeration
+    enableModeration,
+    signal
   })
 }
 
@@ -25,16 +26,15 @@ export default defineEventHandler(async (event) => {
     const owner = getMediaOwnerFromUser(user)
     const ownerRole = resolveUploadRole(user)
 
-    // 批量导入限速（SSE 单请求最多 20 个 URL，且每 IP 每分钟最多 10 次导入）
+    // 先检查黑名单再计限速
     const clientIP = getClientIP(event)
-    const policy = await getUploadPolicy()
-    const rl = await checkRateLimit('urlimport', `urlimport:${clientIP}`, { limit: policy.limits.urlImportPerMin })
-    if (!rl.allowed) {
-      throw createError({ statusCode: 429, message: `导入请求过于频繁，请 ${rl.retryAfter ?? 60} 秒后重试` })
-    }
-
     if (await isBlacklisted(clientIP)) {
       throw createError({ statusCode: 403, message: '您的 IP 已被禁止上传' })
+    }
+    const policy = await getUploadPolicy()
+    const rl = await checkRateLimit('urlimport', clientIP, { limit: policy.limits.urlImportPerMin })
+    if (!rl.allowed) {
+      throw createError({ statusCode: 429, message: `导入请求过于频繁，请 ${rl.retryAfter ?? 60} 秒后重试` })
     }
 
     const body = await readUploadJson(event)
@@ -65,7 +65,14 @@ export default defineEventHandler(async (event) => {
     setHeader(event, 'X-Accel-Buffering', 'no')
 
     const responseStream = event.node.res
+    const abortController = new AbortController()
+    const onDisconnect = () => {
+      if (!responseStream.writableEnded) abortController.abort()
+    }
+    event.node.res.once('close', onDisconnect)
+
     const sendEvent = (eventType, data) => {
+      if (responseStream.writableEnded || responseStream.destroyed) return
       const eventData = JSON.stringify(data)
       responseStream.write(`event: ${eventType}\n`)
       responseStream.write(`data: ${eventData}\n\n`)
@@ -81,6 +88,7 @@ export default defineEventHandler(async (event) => {
     let failCount = 0
 
     for (let i = 0; i < validUrls.length; i++) {
+      if (abortController.signal.aborted) break
       const url = validUrls[i]
       const index = i + 1
 
@@ -100,7 +108,8 @@ export default defineEventHandler(async (event) => {
           owner,
           ownerRole,
           mediaConfig,
-          enableModeration: moderationEnabled
+          enableModeration: moderationEnabled,
+          signal: abortController.signal
         })
         successCount++
         results.push({ url, success: true, data: result })
@@ -114,8 +123,9 @@ export default defineEventHandler(async (event) => {
           data: result
         })
       } catch (error) {
+        if (abortController.signal.aborted) break
         failCount++
-        const errorMessage = error.message || '导入失败'
+        const errorMessage = error.statusCode ? (error.message || '导入失败') : '导入失败，请稍后重试'
         results.push({ url, success: false, error: errorMessage })
 
         sendEvent('progress', {
@@ -128,20 +138,22 @@ export default defineEventHandler(async (event) => {
         })
       }
 
-      if (i < validUrls.length - 1) {
+      if (i < validUrls.length - 1 && !abortController.signal.aborted) {
         await new Promise(resolve => setTimeout(resolve, 100))
       }
     }
 
-    sendEvent('complete', {
-      total: validUrls.length,
-      successCount,
-      failCount,
-      message: `导入完成：成功 ${successCount} 个，失败 ${failCount} 个`,
-      results
-    })
-
-    responseStream.end()
+    event.node.res.off('close', onDisconnect)
+    if (!abortController.signal.aborted) {
+      sendEvent('complete', {
+        total: validUrls.length,
+        successCount,
+        failCount,
+        message: `导入完成：成功 ${successCount} 个，失败 ${failCount} 个`,
+        results
+      })
+      responseStream.end()
+    }
   } catch (error) {
     if (!event.node.res.headersSent) {
       if (error.statusCode) {

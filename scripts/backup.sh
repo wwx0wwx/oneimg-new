@@ -6,6 +6,19 @@ source_root=$(realpath -e "${ONEIMG_DATA_DIR:-/app}")
 root=$(realpath -m "${BACKUP_ROOT:-/root/oneimg-backups}")
 [[ "$root" != "$source_root" && "$root/" != "$source_root/"* ]] || exit 1
 [[ -d "$source_root/uploads" && -d "$source_root/db" ]] || exit 1
+if [[ "${ALLOW_LIVE_BACKUP:-0}" != "1" ]]; then
+  for pid_dir in /proc/[0-9]*; do
+    [[ -r "$pid_dir/cmdline" && -r "$pid_dir/environ" ]] || continue
+    if tr '\0' ' ' < "$pid_dir/cmdline" 2>/dev/null | grep -q 'output/server/index\.mjs'; then
+      data_env=$(tr '\0' '\n' < "$pid_dir/environ" 2>/dev/null | sed -n 's/^ONEIMG_DATA_DIR=//p' | head -n 1 || true)
+      pid_root=$(realpath -m "${data_env:-/app}" 2>/dev/null || echo "/app")
+      if [[ "$pid_root" == "$source_root" ]]; then
+        echo "警告：检测到 OneImg 进程正在使用 $source_root，请先停写后备份（确认安全时可设 ALLOW_LIVE_BACKUP=1）" >&2
+        exit 1
+      fi
+    fi
+  done
+fi
 mkdir -p "$root"
 exec 9>"$root/.lock"
 flock -n 9

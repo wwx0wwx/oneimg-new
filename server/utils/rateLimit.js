@@ -2,8 +2,9 @@ import db from '../utils/db.js'
 
 const requestCounts = new Map()
 const uploadingClients = new Map()
+const MAX_RATE_LIMIT_ENTRIES = 10000
 
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const now = Date.now()
   for (const [key, data] of requestCounts.entries()) {
     if (now - data.startTime > 60000) {
@@ -11,6 +12,17 @@ setInterval(() => {
     }
   }
 }, 60000)
+cleanupTimer.unref?.()
+
+function evictIfNeeded(now) {
+  if (requestCounts.size < MAX_RATE_LIMIT_ENTRIES) return
+  for (const [key, data] of requestCounts.entries()) {
+    if (now - data.startTime > 60000) requestCounts.delete(key)
+  }
+  while (requestCounts.size >= MAX_RATE_LIMIT_ENTRIES) {
+    requestCounts.delete(requestCounts.keys().next().value)
+  }
+}
 
 export async function checkRateLimit(type, identifier, opts = {}) {
   let rateLimit = opts.limit
@@ -29,6 +41,7 @@ export async function checkRateLimit(type, identifier, opts = {}) {
   let record = requestCounts.get(key)
 
   if (!record || now - record.startTime > 60000) {
+    evictIfNeeded(now)
     record = { count: 1, startTime: now }
     requestCounts.set(key, record)
     return { allowed: true, remaining: rateLimit - 1 }

@@ -37,16 +37,14 @@ export default defineEventHandler(async (event) => {
       owner = getMediaOwnerFromUser(user)
     }
 
-    // URL 导入会触发服务端出站下载 + sharp 处理，独立限速防滥用
     const clientIP = getClientIP(event)
-    const policy = await getUploadPolicy()
-    const rl = await checkRateLimit('urlimport', `urlimport:${clientIP}`, { limit: policy.limits.urlImportPerMin })
-    if (!rl.allowed) {
-      throw createError({ statusCode: 429, message: `导入请求过于频繁，请 ${rl.retryAfter ?? 60} 秒后重试` })
-    }
-
     if (await isBlacklisted(clientIP)) {
       throw createError({ statusCode: 403, message: '您的 IP 已被禁止上传' })
+    }
+    const policy = await getUploadPolicy()
+    const rl = await checkRateLimit('urlimport', clientIP, { limit: policy.limits.urlImportPerMin })
+    if (!rl.allowed) {
+      throw createError({ statusCode: 429, message: `导入请求过于频繁，请 ${rl.retryAfter ?? 60} 秒后重试` })
     }
 
     const body = await readUploadJson(event)
@@ -57,13 +55,17 @@ export default defineEventHandler(async (event) => {
     }
 
     const isArrayUrl = Array.isArray(url)
-    const urls = isArrayUrl ? url : [url]
+    const rawUrls = isArrayUrl ? url : [url]
+    if (rawUrls.some(u => typeof u !== 'string')) {
+      throw createError({ statusCode: 400, message: 'URL 必须是字符串' })
+    }
+    // 先按原始数量截断防超长重复数组，再去重
+    if (rawUrls.length > MAX_URL_IMPORT_BATCH) {
+      throw createError({ statusCode: 400, message: `单次最多导入 ${MAX_URL_IMPORT_BATCH} 个 URL` })
+    }
+    const urls = [...new Set(rawUrls.map(u => u.trim()).filter(Boolean))]
     if (urls.length === 0) {
       throw createError({ statusCode: 400, message: '请提供至少一个媒体 URL' })
-    }
-    // 服务端强制批量上限，前端限制可被绕过
-    if (urls.length > MAX_URL_IMPORT_BATCH) {
-      throw createError({ statusCode: 400, message: `单次最多导入 ${MAX_URL_IMPORT_BATCH} 个 URL` })
     }
 
     // 统一读取 uploadPolicy（新单一事实源）

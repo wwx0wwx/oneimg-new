@@ -12,11 +12,17 @@ export async function getJwtSecret() {
   let setting = await db.settings.findOne({ key: 'jwtSecret' })
 
   if (!setting?.value) {
-    // NeDB 不支持 $setOnInsert——改用 insert（并发下 findOne 兜底保证幂等）
+    // 并发下捕获 unique 索引冲突，重新读取已写入的密钥保证幂等
     const secret = crypto.randomBytes(64).toString('hex')
     const now = new Date().toISOString()
-    await db.settings.insert({ key: 'jwtSecret', value: secret, createdAt: now, updatedAt: now })
-    return secret
+    try {
+      await db.settings.insert({ key: 'jwtSecret', value: secret, createdAt: now, updatedAt: now })
+      return secret
+    } catch {
+      setting = await db.settings.findOne({ key: 'jwtSecret' })
+      if (setting?.value) return setting.value
+      throw new Error('初始化 JWT 密钥失败')
+    }
   }
 
   return setting.value

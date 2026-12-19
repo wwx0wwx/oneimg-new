@@ -9,7 +9,14 @@ await makePng(path)
 const call = (endpoint, method = 'GET', body) => api('/api/' + endpoint, { token, method, body })
 const upload = async () => (await uploadFile(token, path)).json.data
 const remove = id => call('images/' + id, 'DELETE')
-const put = body => call('upload-policy', 'PUT', body)
+const put = async body => {
+  const payload = { ...body }
+  if (!('revision' in payload)) {
+    const cur = (await call('upload-policy')).json.data
+    payload.revision = cur.revision
+  }
+  return call('upload-policy', 'PUT', payload)
+}
 
 test('回收站以确认快照为准，冲突不删除，允许先恢复再清空', async () => {
   const a = await upload(), b = await upload()
@@ -33,6 +40,7 @@ test('策略版本、部分更新、空扩展名和旧版配置互操作', async
   const next = await put({ processing: { enableCompression: true, quality: 65 }, allowAnonymousUpload: true })
   assert.equal(next.status, 200)
   assert.equal((await put(old)).status, 409)
+  assert.equal((await call('upload-policy', 'PUT', { allowAnonymousUpload: false })).status, 409)
   await call('config/public', 'PUT', { rateLimit: 12 })
   await call('media/config', 'PUT', { userMaxFileSize: 33 * 1048576 })
   await put({ limits: { loginPerMin: 7 } })
@@ -63,13 +71,16 @@ test('新建密钥可用，列表掩码，轮换可用，默认私有，明确�
   assert.equal((await call('media/' + first.json.data.uuid)).status, 200)
   assert.ok((await call('apikeys')).json.data.every(item => item.key.includes('****')))
   const rotated = (await call('apikeys/' + key.id, 'PUT', { regenerate: true })).json.data
+  assert.ok(rotated.key.startsWith('sk-'))
   const pub = await send(rotated.key, 'public')
   assert.equal(pub.status, 200)
   const url = pub.json.data.url
   const range = await api(url, { headers: { Range: 'bytes=0-19' }, raw: true })
   assert.equal(range.status, 206)
   assert.equal((await range.arrayBuffer()).byteLength, 20)
-  assert.ok(range.headers.get('cache-control').includes('no-store'))
+  assert.ok(range.headers.get('cache-control').includes('must-revalidate'))
+  const privRes = await api(first.json.data.url, { token, raw: true })
+  assert.ok(privRes.headers.get('cache-control').includes('no-store'))
   await remove(pub.json.data.id)
   assert.equal((await api(url)).status, 404)
 })

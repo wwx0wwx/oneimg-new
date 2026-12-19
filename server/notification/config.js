@@ -54,7 +54,10 @@ export function getDefaultNotificationConfig() {
     },
     // Email 配置
     email: {
-      service: '',  // 邮件服务商，如 'gmail', 'qq', '163' 等
+      service: '',  // 邮件服务商，如 'gmail', 'qq', '163' 等（若填 host 则优先走自定义 SMTP）
+      host: '',     // 自定义 SMTP 服务器地址（可选）
+      port: '',     // 自定义 SMTP 端口（可选，默认 587/465）
+      secure: false,// 自定义 SMTP 是否启用 TLS
       user: '',     // 发件人邮箱
       pass: '',     // 邮箱授权码/密码
       to: ''        // 收件人邮箱（可选，默认发送给自己）

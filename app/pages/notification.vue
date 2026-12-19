@@ -82,7 +82,7 @@
       </div>
 
       <!-- Webhook 配置 -->
-      <div class="card p-6" v-if="config.method === 'webhook'">
+      <div class="card p-6" v-if="config.enabled && config.method === 'webhook'">
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
           <Icon name="heroicons:link" class="w-5 h-5 inline-block mr-2 text-primary-500" />
           Webhook 配置
@@ -186,7 +186,7 @@
       </div>
 
       <!-- Telegram 配置 -->
-      <div class="card p-6" v-if="config.method === 'telegram'">
+      <div class="card p-6" v-if="config.enabled && config.method === 'telegram'">
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
           <Icon name="heroicons:chat-bubble-left-right" class="w-5 h-5 inline-block mr-2 text-primary-500" />
           Telegram 配置
@@ -244,7 +244,7 @@
       </div>
 
       <!-- Email 配置 -->
-      <div class="card p-6" v-if="config.method === 'email'">
+      <div class="card p-6" v-if="config.enabled && config.method === 'email'">
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
           <Icon name="heroicons:envelope" class="w-5 h-5 inline-block mr-2 text-primary-500" />
           Email 配置
@@ -254,7 +254,7 @@
           <!-- 邮件服务商 -->
           <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              邮件服务商 <span class="text-red-500">*</span>
+              邮件服务商（与下方自定义 SMTP 二选一）
             </label>
             <input
               v-model="config.email.service"
@@ -266,6 +266,21 @@
               支持列表: <a href="https://github.com/nodemailer/nodemailer/blob/master/lib/well-known/services.json" target="_blank" class="text-primary-500 hover:underline">点击查询</a>
             </p>
           </div>
+
+          <!-- 自定义 SMTP（可选） -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">自定义 SMTP 主机（可选）</label>
+              <input v-model="config.email.host" type="text" class="input" placeholder="例如: smtp.example.com" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">端口</label>
+              <input v-model="config.email.port" type="number" class="input" placeholder="465 / 587" />
+            </div>
+          </div>
+          <label v-if="config.email.host" class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input v-model="config.email.secure" type="checkbox" /> 启用 TLS/SSL（通常 465 端口勾选）
+          </label>
 
           <!-- 发件人邮箱 -->
           <div>
@@ -321,7 +336,7 @@
               type="button"
               @click="runChannelTest('email')"
               class="btn-secondary"
-              :disabled="testing === 'email' || !config.email.service || !config.email.user || !config.email.pass"
+              :disabled="testing === 'email' || (!config.email.service && !config.email.host) || !config.email.user || !config.email.pass"
             >
               <Icon name="heroicons:paper-airplane" class="w-4 h-4 mr-2" />
               {{ testing === 'email' ? '测试中...' : '发送测试通知' }}
@@ -334,7 +349,7 @@
       </div>
 
       <!-- Server酱 配置 -->
-      <div class="card p-6" v-if="config.method === 'serverchan'">
+      <div class="card p-6" v-if="config.enabled && config.method === 'serverchan'">
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
           <Icon name="heroicons:megaphone" class="w-5 h-5 inline-block mr-2 text-primary-500" />
           Server酱 配置
@@ -432,6 +447,9 @@ const config = reactive({
   },
   email: {
     service: '',
+    host: '',
+    port: '',
+    secure: false,
     user: '',
     pass: '',
     to: ''
@@ -445,10 +463,15 @@ const config = reactive({
 const headersJson = ref('{}')
 const headersError = ref('')
 
-// 监听 headersJson 变化，解析为对象
+// 监听 headersJson 变化，解析为普通 JSON 对象
 watch(headersJson, (newVal) => {
   try {
-    config.webhook.headers = JSON.parse(newVal || '{}')
+    const parsed = JSON.parse(newVal || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      headersError.value = '请求头必须是 JSON 对象（键值对）'
+      return
+    }
+    config.webhook.headers = parsed
     headersError.value = ''
   } catch (e) {
     headersError.value = 'JSON 格式错误'
@@ -498,7 +521,12 @@ async function saveConfig() {
   if (!loaded.value || saving.value) return
   // 验证 headers JSON
   try {
-    config.webhook.headers = JSON.parse(headersJson.value || '{}')
+    const parsedHeaders = JSON.parse(headersJson.value || '{}')
+    if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
+      toastStore.error('请求头必须是 JSON 对象（键值对）')
+      return
+    }
+    config.webhook.headers = parsedHeaders
   } catch (e) {
     toastStore.error('请求头 JSON 格式错误')
     return
@@ -540,7 +568,7 @@ async function runChannelTest(method) {
       method,
       webhook: { url: config.webhook.url, method: config.webhook.method, contentType: config.webhook.contentType, headers: config.webhook.headers, bodyTemplate: config.webhook.bodyTemplate },
       telegram: { token: config.telegram.token, chatId: config.telegram.chatId },
-      email: { service: config.email.service, user: config.email.user, pass: config.email.pass, to: config.email.to },
+      email: { service: config.email.service, host: config.email.host, port: config.email.port, secure: config.email.secure, user: config.email.user, pass: config.email.pass, to: config.email.to },
       serverchan: { sendKey: config.serverchan.sendKey }
     }
     const response = await $fetch('/api/notification/test', {

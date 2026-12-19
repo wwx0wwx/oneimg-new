@@ -61,8 +61,9 @@
             <p class="text-sm text-gray-400 dark:text-gray-500">
               请登录后上传媒体
             </p>
-            <!-- 占位，保持高度一致 -->
-            <p class="text-sm invisible">&nbsp;</p>
+            <NuxtLink to="/login" class="btn-primary inline-flex items-center px-4 py-2 text-sm" @click.stop>
+              前往登录
+            </NuxtLink>
           </div>
         </template>
 
@@ -124,9 +125,10 @@
     <Modal
       :visible="showUrlModal"
       title="从 URL 导入媒体"
-      :confirm-text="urlUploadInProgress ? '上传中...' : '上传'"
+      :confirm-text="urlUploadInProgress ? '导入中...' : '上传'"
+      :cancel-text="urlUploadInProgress ? '取消导入' : '取消'"
       :confirm-disabled="urlUploadInProgress"
-      @close="closeUrlModal"
+      @close="urlUploadInProgress ? cancelUrlUpload() : closeUrlModal()"
       @confirm="handleUrlUpload"
     >
       <div class="space-y-4">
@@ -283,7 +285,7 @@ const isDisabled = computed(() => {
 
 // 计算接受的文件类型
 const visibility = ref('private')
-const acceptTypes = computed(() => allowedFormats.value.map(ext => MIME_BY_EXT[ext]).join(','))
+const acceptTypes = computed(() => allowedFormats.value.flatMap(ext => [MIME_BY_EXT[ext], `.${ext}`]).filter(Boolean).join(','))
 const configError = ref(false)
 // 获取配置
 let configRequest = 0
@@ -395,9 +397,9 @@ function globalPasteHandler(event) {
 
 // 验证单个文件
 function validateFile(file) {
-  // 验证文件类型
-  const ext = normalizeExtension(file.name.split('.').pop())
-  if (!allowedFormats.value.includes(ext)) {
+  const parts = String(file.name || '').split('.')
+  const ext = parts.length > 1 ? normalizeExtension(parts.pop()) : ''
+  if (!ext || !allowedFormats.value.includes(ext)) {
     return { valid: false, error: `${file.name}: 不支持的媒体格式` }
   }
 
@@ -424,12 +426,14 @@ async function uploadSingleFile(file, audience) {
     body: formData
   })
 
-  const data = await response.json()
+  let data = null
+  try { data = await response.json() } catch {}
 
-  if (response.ok && data.success) {
+  if (response.ok && data?.success) {
     return { success: true, filename: file.name }
   } else {
-    return { success: false, filename: file.name, error: data.message || '上传失败' }
+    const fallback = response.status === 413 ? '文件体积超出服务器限制' : (response.status >= 500 ? `服务器异常（HTTP ${response.status}）` : '上传失败')
+    return { success: false, filename: file.name, error: data?.message || fallback }
   }
 }
 
@@ -518,9 +522,17 @@ async function uploadFiles(files) {
   }
 }
 
+// 取消 URL 导入
+function cancelUrlUpload() {
+  if (sseAbortController) {
+    sseAbortController.abort()
+    sseAbortController = null
+    toastStore.info ? toastStore.info('已取消导入') : toastStore.success('已取消导入')
+  }
+}
+
 // 关闭URL上传弹窗
 function closeUrlModal() {
-  // 如果正在上传，不允许关闭
   if (urlUploadInProgress.value) {
     return
   }
@@ -596,14 +608,17 @@ async function handleUrlUpload() {
     })
 
     if (!response.ok) {
-      const errorData = await response.json()
-      throw new Error(errorData.message || '上传失败')
+      let errorData = null
+      try { errorData = await response.json() } catch {}
+      throw new Error(errorData?.message || (response.status === 413 ? '请求体超出限制' : `上传失败（HTTP ${response.status}）`))
     }
 
     await readImportEvents(response.body, handleSSEEvent)
   } catch (error) {
-    console.error('URL上传失败:', error)
-    toastStore.error(error.message || '上传失败，请稍后重试')
+    if (error?.name !== 'AbortError') {
+      console.error('URL上传失败:', error)
+      toastStore.error(error.message || '上传失败，请稍后重试')
+    }
   } finally {
     urlUploadInProgress.value = false
     sseAbortController = null

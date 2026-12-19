@@ -19,6 +19,12 @@ export default defineEventHandler(async (event) => {
     }
 
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({
+        statusCode: 400,
+        message: '请求体格式错误'
+      })
+    }
     const { username, password } = body
 
     if (!username || !password) {
@@ -33,6 +39,21 @@ export default defineEventHandler(async (event) => {
       throw createError({
         statusCode: 400,
         message: '用户名或密码格式错误'
+      })
+    }
+    if (username.length > 64 || password.length > 128) {
+      throw createError({
+        statusCode: 400,
+        message: '用户名或密码长度超出限制'
+      })
+    }
+
+    // 按账号增加退避限速（缓解多 IP 分布式撞库）
+    const accountLimit = await checkRateLimit('login-user', username.trim().toLowerCase(), { limit: Math.max(10, policy.limits.loginPerMin * 2) })
+    if (!accountLimit.allowed) {
+      throw createError({
+        statusCode: 429,
+        message: `该账号登录尝试过于频繁，请 ${accountLimit.retryAfter ?? 60} 秒后重试`
       })
     }
 

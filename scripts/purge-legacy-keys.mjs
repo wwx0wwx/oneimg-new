@@ -40,9 +40,10 @@ if (!existsSync(settingsFile)) {
 // 会卡死 NeDB 持久化队列（所有后续查询挂起）
 const { uid, gid, mode } = statSync(settingsFile)
 
-// 自动备份
+// 自动备份（收紧权限，防止 jwtSecret/加密通知配置暴露）
 const backupFile = settingsFile + '.bak-' + Date.now()
 copyFileSync(settingsFile, backupFile)
+chmodSync(backupFile, 0o600)
 
 const store = new Datastore({ filename: settingsFile, autoload: true })
 

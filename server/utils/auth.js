@@ -37,10 +37,21 @@ export async function getAuthUser(event) {
   return decoded
 }
 
-export async function requireAuthUser(event) {
+const PASSWORD_CHANGE_ALLOWLIST = new Set([
+  '/api/admin/password',
+  '/api/auth/verify',
+  '/api/auth/logout',
+  '/api/auth/login'
+])
+
+export async function requireAuthUser(event, { allowPendingPasswordChange = false } = {}) {
   const user = await getAuthUser(event)
   if (!user) {
     throw createError({ statusCode: 401, message: '未登录或登录已失效' })
+  }
+  const path = String(event.path || '').split('?')[0]
+  if (!allowPendingPasswordChange && user.requirePasswordChange && !PASSWORD_CHANGE_ALLOWLIST.has(path)) {
+    throw createError({ statusCode: 403, message: '请先修改初始密码后再继续操作' })
   }
   event.context.authUser = user
   return user

@@ -3,23 +3,28 @@
  * 各渠道（webhook/telegram/email/serverchan）共享。
  */
 
-/** 替换模板变量（{{key}} 占位符，对象值序列化为 JSON） */
-export function replaceTemplateVariables(template, variables) {
-  function interpolate(value) {
+/** 替换模板变量（{{key}} 占位符，对象值序列化为 JSON；form-urlencoded 时自动转义） */
+export function replaceTemplateVariables(template, variables, contentType = 'application/json') {
+  const isForm = String(contentType || '').toLowerCase().includes('application/x-www-form-urlencoded')
+  function interpolate(value, encode = false) {
     if (typeof value !== 'string') return value
     return value.replace(/{{(\w+)}}/g, (raw, key) => {
       if (!Object.hasOwn(variables, key)) return raw
       const data = variables[key]
-      return typeof data === 'object' ? JSON.stringify(data) : String(data)
+      const str = typeof data === 'object' ? JSON.stringify(data) : String(data)
+      return encode ? encodeURIComponent(str) : str
     })
   }
-  try {
-    const result = JSON.parse(template, (_key, value) =>
-      value === '{{data}}' ? variables.data : interpolate(value))
-    return JSON.stringify(result)
-  } catch {
-    return interpolate(template)
+  if (!isForm) {
+    try {
+      const result = JSON.parse(template, (_key, value) =>
+        value === '{{data}}' ? variables.data : interpolate(value, false))
+      return JSON.stringify(result)
+    } catch {
+      return interpolate(template, false)
+    }
   }
+  return interpolate(template, true)
 }
 
 /**
@@ -119,8 +124,8 @@ export function isValidImageUrl(url) {
   }
 }
 
-/** 转义 Telegram Markdown 特殊字符（_ * ` [ ） */
+/** 转义 Telegram Markdown 特殊字符 */
 export function escapeMarkdown(text) {
   if (!text) return ''
-  return String(text).replace(/([_*`\[])/g, '\\$1')
+  return String(text).replace(/([\\_*`\[\]()])/g, '\\$1')
 }

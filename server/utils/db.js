@@ -105,4 +105,8 @@ export const db = {
   ipBlacklist: promisify(ipBlacklist)
 }
 
+let dbReadyPromise = null
+export function setDatabaseReady(promise) { dbReadyPromise = promise }
+export function waitForDatabase() { return dbReadyPromise || Promise.resolve() }
+
 export default db

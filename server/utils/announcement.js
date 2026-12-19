@@ -12,11 +12,11 @@ export function sanitizeAnnouncementHtml(html = '') {
     allowedSchemesAppliedToAttributes: ['href'],
     allowedStyles: {
       '*': {
-        color: [/.*/],
-        'background-color': [/.*/],
-        'font-size': [/.*/],
-        'font-weight': [/.*/],
-        'text-align': [/.*/]
+        color: [/^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s]+\)|[a-zA-Z]{3,20})$/],
+        'background-color': [/^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s]+\)|[a-zA-Z]{3,20})$/],
+        'font-size': [/^\d{1,3}(?:\.\d{1,2})?(?:px|em|rem|%)$/],
+        'font-weight': [/^(?:normal|bold|bolder|lighter|[1-9]00)$/],
+        'text-align': [/^(?:left|right|center|justify)$/]
       }
     },
     transformTags: {

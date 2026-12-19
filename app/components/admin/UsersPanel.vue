@@ -91,6 +91,10 @@ async function saveUser() {
   const patch = {}
   if (editName.value.trim() !== editing.value.username) patch.username = editName.value.trim()
   if (editPassword.value) patch.password = editPassword.value
+  if (Object.keys(patch).length === 0) {
+    editing.value = null
+    return toastStore.success('未做修改')
+  }
   const result = await settingsStore.updateUser(editing.value.id, patch)
   if (!result.success) return toastStore.error(result.message)
   editing.value = null
@@ -104,7 +108,7 @@ async function loadUsers() {
 }
 
 async function createUser() {
-  if (!userForm.username.trim() || !userForm.password.trim()) {
+  if (!userForm.username.trim() || !userForm.password) {
     toastStore.error('请输入用户名和密码')
     return
   }

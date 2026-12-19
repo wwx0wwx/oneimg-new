@@ -4,6 +4,7 @@ import db, { mediaGeneration } from './db.js'
 import { createHash } from 'node:crypto'
 import {
   UPLOADED_BY_TYPES,
+  MAX_INPUT_PIXELS,
   getExtension,
   normalizeExtension,
   getMediaTypeByExtension,
@@ -35,9 +36,10 @@ export async function resolveSiteUrl(event) {
   let siteUrl = appSettingsDoc?.value?.siteUrl || ''
   if (!siteUrl) {
     // 回退到请求头推断（首次部署未配置 siteUrl 时使用）。
-    // 注意：x-forwarded-proto/host 仅在可信反代后有意义；生产环境强烈
-    // 建议在后台配置固定 siteUrl，避免 Host 头投毒影响生成的外链。
-    const protocolRaw = getHeader(event, 'x-forwarded-proto') || 'http'
+    // x-forwarded-proto 仅在 TRUST_PROXY=1 时可信；生产环境强烈建议在后台配置固定 siteUrl。
+    const protocolRaw = process.env.TRUST_PROXY === '1'
+      ? (getHeader(event, 'x-forwarded-proto') || 'http')
+      : (event?.node?.req?.socket?.encrypted ? 'https' : 'http')
     const protocol = ['http', 'https'].includes(protocolRaw) ? protocolRaw : 'http'
     const host = String(getHeader(event, 'host') || 'localhost').replace(/[^a-zA-Z0-9.:-]/g, '')
     siteUrl = `${protocol}://${host}`
@@ -115,32 +117,54 @@ export async function sniffMediaFormat(buffer, mediaType) {
 
   if (mediaType === 'image') {
     try {
-      // 注意 metadata() 返回 Promise，必须 await（否则嗅探结果恒为空导致全部误拒）
-      const meta = await sharp(buffer, { animated: true }).metadata()
+      // 注意 metadata() 返回 Promise，必须 await；限制像素上限防解压炸弹
+      const meta = await sharp(buffer, { animated: true, limitInputPixels: MAX_INPUT_PIXELS }).metadata()
       if (meta.format === 'heif' && meta.compression === 'av1') return 'avif'
       if (meta?.format) return normalizeExtension(meta.format)
     } catch {
-      if (buffer.length >= 54 && buffer.toString('ascii', 0, 2) === 'BM' &&
-          buffer.readUInt32LE(2) <= buffer.length && buffer.readUInt32LE(10) < buffer.length &&
-          buffer.readUInt32LE(14) >= 40 && buffer.readInt32LE(18) > 0 && buffer.readInt32LE(22) !== 0 &&
-          buffer.readUInt16LE(26) === 1 && buffer.readUInt16LE(28) === 24 && buffer.readUInt32LE(30) === 0 &&
-          buffer.readUInt32LE(10) >= 54 &&
-          buffer.readUInt32LE(10) + Math.ceil(buffer.readInt32LE(18) * 3 / 4) * 4 *
-            Math.abs(buffer.readInt32LE(22)) <= buffer.length) return 'bmp'
+      // 支持 24 位与 32 位未压缩 BMP
+      if (buffer.length >= 54 && buffer.toString('ascii', 0, 2) === 'BM') {
+        const bpp = buffer.readUInt16LE(28)
+        const offset = buffer.readUInt32LE(10)
+        const headerSize = buffer.readUInt32LE(14)
+        const width = buffer.readInt32LE(18)
+        const height = buffer.readInt32LE(22)
+        const planes = buffer.readUInt16LE(26)
+        const compression = buffer.readUInt32LE(30)
+        if (buffer.readUInt32LE(2) <= buffer.length && offset >= 54 && offset < buffer.length &&
+            headerSize >= 40 && width > 0 && height !== 0 && planes === 1 &&
+            (bpp === 24 || bpp === 32) && compression === 0) {
+          const rowBytes = Math.ceil((width * (bpp / 8)) / 4) * 4
+          if (offset + rowBytes * Math.abs(height) <= buffer.length) return 'bmp'
+        }
+      }
       // sharp 无法解析：ico/cur 特例（sharp 不支持）
       if (buffer.length > 4 && buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 1 && buffer[3] === 0) return 'ico'
       if (buffer.length > 4 && buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 2 && buffer[3] === 0) return 'ico'
-      // SVG 无 width/height 时 sharp 的 svgload 报 bad dimensions（B8）
-      const head = buffer.subarray(0, 300).toString('utf8').trim().toLowerCase()
-      if (head.startsWith('<?xml') || head.startsWith('<svg') || head.includes('<svg')) return 'svg'
+      // SVG 严格校验：剥离 BOM / XML 声明 / 注释后根元素必须为 <svg，拒绝 HTML 文档伪装
+      const headRaw = buffer.subarray(0, 1024).toString('utf8').replace(/^\uFEFF/, '')
+      const lowerRaw = headRaw.toLowerCase()
+      if (lowerRaw.includes('<!doctype html') || /<html[\s>]/i.test(headRaw)) return null
+      const stripped = headRaw
+        .replace(/^\s*(<\?xml[\s\S]*?\?>\s*)?/i, '')
+        .replace(/^(<!--[\s\S]*?-->\s*)*/, '')
+        .replace(/^(<!doctype\s+svg[^>]*>\s*)?/i, '')
+        .trimStart()
+      if (/^<svg(?:\s|>|\/)/i.test(stripped)) return 'svg'
       return null
     }
     return null
   }
 
   if (mediaType === 'video') {
-    // ISO BMFF（mp4/mov）：前 4 字节 size + 'ftyp'
-    if (buffer.length > 12 && buffer.toString('ascii', 4, 8) === 'ftyp') return buffer.toString('ascii', 8, 12) === 'qt  ' ? 'mov' : 'mp4'
+    // ISO BMFF（mp4/mov）：前 4 字节 size + 'ftyp' + major brand 白名单（拒绝 heic/avif/m4a 等）
+    if (buffer.length > 12 && buffer.toString('ascii', 4, 8) === 'ftyp') {
+      const brand = buffer.toString('ascii', 8, 12)
+      if (brand === 'qt  ') return 'mov'
+      const MP4_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'm4v ', 'dash', '3gp4', '3gp5', '3gp6', '3gp7', '3g2a', 'MSNV'])
+      if (MP4_BRANDS.has(brand)) return 'mp4'
+      return null
+    }
     // Matroska/WebM：EBML magic 1A 45 DF A3
     if (buffer.length > 4 && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) return 'webm'
     return null
@@ -435,6 +459,8 @@ export async function removeMediaVersion(item, query) {
   if (!await db.images.remove(match)) return false
   try {
     deleteMediaFile(item.filename)
+    // 级联清理关联审核任务，避免孤儿记录累积
+    await db.moderationTasks.remove({ imageId: item._id }, { multi: true }).catch(() => {})
     return true
   } catch (error) {
     await db.images.insert(item)

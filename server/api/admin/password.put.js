@@ -7,6 +7,9 @@ export default defineEventHandler(async (event) => {
   try {
     const user = await requireAuthUser(event)
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
     const { oldPassword, newPassword } = body
 
     if (!oldPassword || !newPassword) {
@@ -16,10 +19,24 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    if (typeof oldPassword !== 'string' || typeof newPassword !== 'string') {
+      throw createError({
+        statusCode: 400,
+        message: '密码格式错误'
+      })
+    }
+
     if (newPassword.length < 8) {
       throw createError({
         statusCode: 400,
         message: '新密码长度至少 8 位'
+      })
+    }
+
+    if (oldPassword.length > 128 || newPassword.length > 128) {
+      throw createError({
+        statusCode: 400,
+        message: '密码长度不能超过 128 位'
       })
     }
 

@@ -8,8 +8,15 @@ export default defineEventHandler(async (event) => {
     await requireAdmin(event)
 
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
     const { enabled, method, types, webhook } = body
     const { telegram, email, serverchan } = body
+
+    if (webhook?.headers !== undefined && (!webhook.headers || typeof webhook.headers !== 'object' || Array.isArray(webhook.headers))) {
+      throw createError({ statusCode: 400, message: 'Webhook 请求头必须是 JSON 对象' })
+    }
 
     if (method && !Object.values(NOTIFICATION_METHODS).includes(method)) {
       throw createError({
@@ -18,11 +25,12 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 客户端提交的可能是脱敏占位（****）或留空：这些情况保留库中已有密钥，避免掩码覆盖真实值
+    // 客户端提交的可能是脱敏占位（****）：保留库中已有密钥；空串允许清空
     const current = await getNotificationConfig()
     const keepOr = (incoming, existing) => (incoming === undefined || isMaskedSecret(incoming) ? existing : incoming)
+    const keepStr = (incoming, existing) => (incoming === undefined ? existing : String(incoming ?? ''))
 
-    // 未传字段保留库中现值（与密钥 keepOr 语义一致，防止部分提交静默关停）
+    // 未传字段保留库中现值（防止部分提交静默关停）
     const keepBool = (incoming, existing) => incoming === undefined ? existing : incoming === true
     const config = {
       enabled: keepBool(enabled, current.enabled),
@@ -35,13 +43,16 @@ export default defineEventHandler(async (event) => {
       webhook: resolveWebhook(webhook, current.webhook),
       telegram: {
         token: keepOr(telegram?.token, current.telegram.token),
-        chatId: telegram?.chatId || current.telegram.chatId || ''
+        chatId: keepStr(telegram?.chatId, current.telegram.chatId || '')
       },
       email: {
-        service: email?.service || current.email.service || '',
-        user: email?.user || current.email.user || '',
+        service: keepStr(email?.service, current.email.service || ''),
+        host: keepStr(email?.host, current.email.host || ''),
+        port: email?.port === undefined ? (current.email.port || '') : String(email.port ?? ''),
+        secure: keepBool(email?.secure, current.email.secure === true),
+        user: keepStr(email?.user, current.email.user || ''),
         pass: keepOr(email?.pass, current.email.pass),
-        to: email?.to || current.email.to || ''
+        to: keepStr(email?.to, current.email.to || '')
       },
       serverchan: {
         sendKey: keepOr(serverchan?.sendKey, current.serverchan.sendKey)

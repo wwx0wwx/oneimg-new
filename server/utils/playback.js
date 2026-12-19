@@ -15,14 +15,16 @@ export function grantPlayback(event, uuid) {
   let id = getCookie(event, cookie)
   if (grants.get(id)?.token !== token) {
     id = randomUUID()
-    if (grants.size >= 512) grants.delete(grants.keys().next().value)
+    if (grants.size >= 1024) grants.delete(grants.keys().next().value)
     grants.set(id, { token, videos: new Set() })
   }
   const grant = grants.get(id)
   grant.until = Date.now() + 3600000
   grant.videos.add(uuid)
+  const isHttps = !!event.node.req.socket.encrypted
+    || (process.env.TRUST_PROXY === '1' && getHeader(event, 'x-forwarded-proto') === 'https')
   setCookie(event, cookie, id, { path: '/', sameSite: 'strict', httpOnly: true,
-    secure: !!event.node.req.socket.encrypted || getHeader(event, 'x-forwarded-proto') === 'https', maxAge: 3600 })
+    secure: isHttps, maxAge: 3600 })
 }
 export async function playbackUser(event, uuid) {
   const grant = grants.get(getCookie(event, cookie))

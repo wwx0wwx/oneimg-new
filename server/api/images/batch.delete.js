@@ -5,7 +5,13 @@ export default defineEventHandler(async (event) => {
   try {
     const user = await requireAdmin(event)
     const body = await readBody(event)
-    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter(Boolean))] : []
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter(id => typeof id === 'string' && id))] : []
+    if (ids.length > 200) {
+      throw createError({ statusCode: 400, message: '单次最多删除 200 项' })
+    }
 
     if (ids.length === 0) {
       throw createError({

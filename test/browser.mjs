@@ -259,11 +259,13 @@ try {
     }
     console.log('PASS format-matrix/video/ranges/logout')
   }
-  await write('upload-policy',{allowedExtensions:['png'],allowAnonymousUpload:false})
+  const p0 = await api('upload-policy')
+  await write('upload-policy',{revision:p0.revision,allowedExtensions:['png'],allowAnonymousUpload:false})
   const guest=await fresh()
   await go('/',guest)
   assert.ok((await guest.locator('body').innerText()).includes('匿名上传未开放'))
-  await write('upload-policy',{allowAnonymousUpload:true})
+  const p1 = await api('upload-policy')
+  await write('upload-policy',{revision:p1.revision,allowAnonymousUpload:true})
   await go('/',guest)
   const caption=await guest.locator('body').innerText()
   assert.ok(caption.includes('匿名上传将公开') && caption.includes('支持 PNG（共 1 种）') && !caption.includes('请登录后上传'))

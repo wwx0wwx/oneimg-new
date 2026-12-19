@@ -5,15 +5,24 @@ import { writeFile } from 'fs/promises'
 
 // 上传目录优先级与 db.js 的数据目录保持一致：
 // ONEIMG_DATA_DIR/uploads > 生产默认 /app/uploads > 开发默认 <cwd>/uploads
-const uploadsDir = process.env.ONEIMG_DATA_DIR
-  ? join(process.env.ONEIMG_DATA_DIR, 'uploads')
+const dataRoot = process.env.ONEIMG_DATA_DIR
+  ? process.env.ONEIMG_DATA_DIR
   : (process.env.NODE_ENV === 'production'
-    ? '/app/uploads'
-    : join(process.cwd(), 'uploads'))
+    ? '/app'
+    : process.cwd())
+
+const uploadsDir = join(dataRoot, 'uploads')
+const previewCacheDir = join(dataRoot, 'cache')
 
 if (!existsSync(uploadsDir)) {
   mkdirSync(uploadsDir, { recursive: true })
 }
+if (!existsSync(previewCacheDir)) {
+  mkdirSync(previewCacheDir, { recursive: true })
+}
+
+export const MAX_INPUT_PIXELS = 64 * 1024 * 1024
+const UPLOAD_TIMEOUT_MS = 120 * 1000
 
 import { IMAGE_FORMATS, VIDEO_FORMATS, normalizeExtension, MIME_BY_EXT } from '../../shared/mediaFormats.js'
 export { ALL_MEDIA_FORMATS, normalizeExtension } from '../../shared/mediaFormats.js'
@@ -85,7 +94,7 @@ export async function saveUploadedFile(buffer, filename) {
 
 export async function getImageMetadata(buffer) {
   try {
-    const metadata = await sharp(buffer, { animated: true }).metadata()
+    const metadata = await sharp(buffer, { animated: true, limitInputPixels: MAX_INPUT_PIXELS }).metadata()
     return {
       width: metadata.width || 0,
       height: metadata.height || 0,
@@ -100,7 +109,7 @@ export async function getImageMetadata(buffer) {
 export async function processImage(buffer, options = {}) {
   const { format = 'webp', quality = 80 } = options
   const targetFormat = normalizeExtension(format)
-  return await sharp(buffer, { animated: true })
+  return await sharp(buffer, { animated: true, limitInputPixels: MAX_INPUT_PIXELS })
     .toFormat(targetFormat, { quality })
     .toBuffer()
 }
@@ -113,7 +122,7 @@ export async function processImageWithConfig(buffer, fileExt, config = {}, minSi
   const fileSizeInKb = buffer.length / 1024
   const shouldProcess = config.enableCompression
     && ['jpg', 'png', 'webp', 'avif', 'tiff'].includes(finalFormat)
-    && ((await sharp(buffer).metadata()).pages || 1) === 1
+    && ((await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS }).metadata()).pages || 1) === 1
     && (minSizeKb === 0 || fileSizeInKb > minSizeKb)
 
   if (shouldProcess) {
@@ -136,7 +145,7 @@ export async function processImageWithConfig(buffer, fileExt, config = {}, minSi
 export async function probeVideo(filepath) {
   try {
     const { stdout } = await promisify(execFile)('ffprobe', [
-      '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2',
+      '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm,mp4,m4a,3gp,3g2,mj2',
       '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', filepath
     ], { timeout: 5000, maxBuffer: 16384 })
     const info = JSON.parse(stdout)
@@ -181,25 +190,45 @@ export async function parseFormData(event, limit) {
       limits: { files: 1, fields: 8, fieldSize: 4096, fileSize: maxBytes + 1 } })
   } catch { throw invalid() }
   return new Promise((resolve, reject) => {
-    let file, visibility, size = 0, received = 0, failure
+    let file, visibility, size = 0, received = 0, failure, settled = false
     const chunks = []
+    const timer = setTimeout(() => {
+      finish(createError({ statusCode: 408, message: '上传超时，请重试' }))
+      req.unpipe(parser)
+      parser.destroy()
+      req.destroy()
+    }, UPLOAD_TIMEOUT_MS)
+    timer.unref?.()
+
+    const finish = (err, val) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (err) reject(err)
+      else resolve(val)
+    }
+
     req.on('data', chunk => {
       received += chunk.length
       if (received > maxBytes + 65536) {
         req.unpipe(parser)
+        parser.destroy()
         req.resume()
-        reject(tooBig())
+        finish(tooBig())
       }
     })
-    req.on('aborted', () => reject(invalid()))
-    parser.on('error', () => reject(invalid()))
+    req.on('aborted', () => {
+      parser.destroy()
+      finish(invalid())
+    })
+    parser.on('error', () => finish(invalid()))
     parser.on('filesLimit', () => { failure = invalid() })
     parser.on('fieldsLimit', () => { failure = invalid() })
     parser.on('field', (key, value) => { if (key === 'visibility') visibility = value })
     parser.on('file', (name, stream, info) => {
       if (name !== 'file' && name !== 'image') failure = invalid()
       file = { originalFilename: info.filename || '', mimetype: info.mimeType }
-      stream.on('error', () => reject(invalid()))
+      stream.on('error', () => finish(invalid()))
       stream.on('limit', () => { failure = tooBig() })
       stream.on('data', chunk => {
         size += chunk.length
@@ -207,8 +236,8 @@ export async function parseFormData(event, limit) {
       })
     })
     parser.on('close', () => {
-      if (failure || !file || !size) reject(failure || invalid())
-      else resolve({ visibility, file: { ...file, size, buffer: Buffer.concat(chunks) } })
+      if (failure || !file || !size) finish(failure || invalid())
+      else finish(null, { visibility, file: { ...file, size, buffer: Buffer.concat(chunks) } })
     })
     req.pipe(parser)
   })
@@ -218,11 +247,16 @@ export function getMediaPath(filename) {
   return join(uploadsDir, filename)
 }
 
-
-
+export function getPreviewCachePath(filename) {
+  return join(previewCacheDir, `${filename}.preview.png`)
+}
 
 export function deleteMediaFile(filename) {
   const filepath = join(uploadsDir, filename)
+  const previewPath = getPreviewCachePath(filename)
+  if (existsSync(previewPath)) {
+    try { unlinkSync(previewPath) } catch {}
+  }
   if (existsSync(filepath)) {
     unlinkSync(filepath)
     return true

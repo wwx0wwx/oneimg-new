@@ -13,15 +13,21 @@ const DEFAULT_TEST_BODY_TEMPLATE = JSON.stringify({
   data: '{{data}}'
 }, null, 2)
 
+const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection'])
+
 async function postWebhook(webhookConfig, body) {
+  const method = String(webhookConfig.method || 'POST').toUpperCase()
   const headers = {
-    'Content-Type': webhookConfig.contentType || 'application/json',
-    ...webhookConfig.headers
+    'Content-Type': webhookConfig.contentType || 'application/json'
   }
+  for (const [k, v] of Object.entries(webhookConfig.headers || {})) {
+    if (!FORBIDDEN_HEADERS.has(k.toLowerCase())) headers[k] = v
+  }
+  const sendBody = method === 'GET' || method === 'HEAD' ? null : body
   const response = await pinnedFetch(webhookConfig.url, {
-    method: webhookConfig.method || 'POST',
+    method,
     headers,
-    body,
+    body: sendBody,
     timeoutMs: 15000
   })
   if (response.status < 200 || response.status >= 300) {
@@ -49,7 +55,7 @@ export async function send(config, payload) {
       timestamp: payload.timestamp || new Date().toISOString(),
       data: payload.data || {}
     }
-    const body = replaceTemplateVariables(webhook.bodyTemplate, variables)
+    const body = replaceTemplateVariables(webhook.bodyTemplate, variables, webhook.contentType)
     await postWebhook(webhook, body)
     console.log('[Notification] Webhook 通知发送成功:', payload.type)
     return { success: true }
@@ -68,7 +74,7 @@ export async function test(webhookConfig) {
       timestamp: new Date().toISOString(),
       data: { test: true }
     }
-    const body = replaceTemplateVariables(webhookConfig.bodyTemplate || DEFAULT_TEST_BODY_TEMPLATE, testPayload)
+    const body = replaceTemplateVariables(webhookConfig.bodyTemplate || DEFAULT_TEST_BODY_TEMPLATE, testPayload, webhookConfig.contentType)
     await postWebhook(webhookConfig, body)
     return { success: true, message: '测试通知发送成功' }
   } catch (error) {

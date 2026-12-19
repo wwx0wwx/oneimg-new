@@ -1,6 +1,8 @@
 <template>
   <button
     type="button"
+    role="switch"
+    :aria-checked="modelValue"
     :disabled="disabled"
     class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50"
     :class="modelValue ? 'bg-primary-600' : 'bg-gray-300 dark:bg-gray-600'"

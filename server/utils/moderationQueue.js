@@ -18,6 +18,7 @@ import { sendNsfwNotification } from '../notification/index.js'
 // 队列处理器状态
 let isProcessing = false
 let processorInterval = null
+let retryTimer = null
 const MAX_RETRY_COUNT = 3  // 单个任务最大重试次数
 const RETRY_INTERVAL = 60 * 1000  // 重试间隔 1 分钟
 const PROCESS_INTERVAL = 5 * 1000  // 正常处理间隔 5 秒
@@ -278,10 +279,13 @@ async function processQueue() {
       // 先将 isProcessing 设为 false，以便重试时能正常处理
       isProcessing = false
 
-      setTimeout(() => {
+      if (retryTimer) clearTimeout(retryTimer)
+      retryTimer = setTimeout(() => {
+        retryTimer = null
         console.log(`[ModerationQueue] 开始重试...`)
         startProcessor()
       }, RETRY_INTERVAL)
+      retryTimer.unref?.()
 
       return
     }
@@ -298,6 +302,10 @@ async function processQueue() {
  * 启动处理器
  */
 export function startProcessor() {
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
   if (processorInterval) {
     return
   }

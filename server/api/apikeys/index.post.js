@@ -7,6 +7,9 @@ export default defineEventHandler(async (event) => {
   try {
     await requireAdmin(event)
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
     const name = String(body.name || '').trim()
     const ownerUserId = String(body.ownerUserId || '').trim()
 
@@ -34,10 +37,12 @@ export default defineEventHandler(async (event) => {
 
     const apiKey = generateApiKey()  // 明文仅一次性返回
     const apiKeyHash = hashApiKey(apiKey)
+    const keyPrefix = apiKey.slice(0, 7)
 
     const newKey = {
       _id: uuidv4(),
       key: apiKeyHash,  // 库中存哈希
+      keyPrefix,
       name,
       isDefault: false,
       enabled: true,
@@ -55,6 +60,7 @@ export default defineEventHandler(async (event) => {
       data: {
         id: newKey._id,
         key: apiKey,
+        keyPrefix,
         name: newKey.name,
         isDefault: newKey.isDefault,
         enabled: newKey.enabled,

@@ -40,7 +40,7 @@ ENV PORT=8888
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8888/api/settings/public || exit 1
 
-RUN apk add --no-cache ffmpeg && mkdir -p /app/db /app/uploads && chown node:node /app/db /app/uploads
+RUN apk add --no-cache ffmpeg && mkdir -p /app/db /app/uploads /app/cache && chown node:node /app/db /app/uploads /app/cache
 
 # 非特权用户运行
 USER node

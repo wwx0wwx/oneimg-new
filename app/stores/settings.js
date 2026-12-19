@@ -153,7 +153,7 @@ export const useSettingsStore = defineStore('settings', {
         })
 
         if (response.success) {
-          this.apiKeys.push({ ...response.data, key: undefined })
+          this.apiKeys.push({ ...response.data, key: response.data.keyPrefix ? `${response.data.keyPrefix}****` : '****' })
           return { success: true, data: response.data }
         }
 
@@ -176,7 +176,7 @@ export const useSettingsStore = defineStore('settings', {
         if (response.success) {
           const index = this.apiKeys.findIndex(k => k.id === id)
           if (index > -1) {
-            this.apiKeys[index] = { ...response.data, key: undefined }
+            this.apiKeys[index] = { ...response.data, key: response.data.keyPrefix ? `${response.data.keyPrefix}****` : '****' }
           }
           return { success: true, data: response.data }
         }

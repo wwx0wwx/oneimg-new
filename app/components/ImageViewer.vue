@@ -44,7 +44,7 @@
             @click="copyLink"
           >
             <Icon name="heroicons:clipboard-document" class="w-4 h-4" />
-            <span class="hidden sm:inline">{{ props.media?.visibility === 'private' ? '复制登录查看页' : '复制链接' }}</span>
+            <span class="hidden sm:inline">{{ isRestricted ? '复制登录查看页' : '复制链接' }}</span>
           </button>
         </div>
 
@@ -63,6 +63,7 @@
 
 <script setup>
 import { useToastStore } from '~/stores/toast'
+import { useSettingsStore } from '~/stores/settings'
 import { computed } from 'vue'
 import { formatMediaLink } from '../../shared/mediaLinks.js'
 import { copyToClipboard } from '~/utils/clipboard'
@@ -105,12 +106,15 @@ const mediaSrc = useMediaSrc(() => props.media || { url: props.src })
 const resolvedSrc = computed(() => (props.media ? mediaSrc.src.value : props.src))
 
 const toast = useToastStore()
+const settingsStore = useSettingsStore()
+const isRestricted = computed(() => props.media?.visibility === 'private' || ['pending', 'failed'].includes(props.media?.moderationStatus))
 async function copyLink() {
   const item = props.media
-  const url = item ? formatMediaLink(item, 'direct', window.location.origin) : props.src
+  const origin = settingsStore.appSettings.siteUrl || window.location.origin
+  const url = item ? formatMediaLink(item, 'direct', origin) : props.src
   try {
     await copyToClipboard(url)
-    toast.success(item?.visibility === 'private' ? '已复制，仅本人及管理员登录后可查看' : '链接已复制')
+    toast.success(isRestricted.value ? '已复制，仅本人及管理员登录后可查看' : '链接已复制')
   } catch { toast.error('复制失败') }
 }
 const close = () => emit('close')

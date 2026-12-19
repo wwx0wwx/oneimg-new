@@ -22,6 +22,9 @@ export default defineEventHandler(async (event) => {
     }
 
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
     const { name, enabled, regenerate, ownerUserId } = body
     const updateData = {
       updatedAt: new Date().toISOString()
@@ -58,21 +61,22 @@ export default defineEventHandler(async (event) => {
     if (regenerate) {
       newKey = generateApiKey()
       updateData.key = hashApiKey(newKey)  // 库中存哈希
+      updateData.keyPrefix = newKey.slice(0, 7)
     }
 
     await db.apikeys.update({ _id: id }, { $set: updateData })
     const updatedKey = await db.apikeys.findOne({ _id: id })
 
-    // 仅重新生成时一次性返回完整 key（日常更新掩码回显）
+    // 仅重新生成时一次性返回完整 key（日常更新只返回前缀掩码，绝不暴露哈希）
     const shouldRevealKey = regenerate === true
-    // regenerate 时返回刚生成的明文（updateData 中存的是哈希，明文只在本次响应中出现）
-    const maskedKey = updatedKey.key ? updatedKey.key.slice(0, 7) + '****' + updatedKey.key.slice(-4) : updatedKey.key
+    const maskedKey = updatedKey.keyPrefix ? `${updatedKey.keyPrefix}****` : '****'
     return {
       success: true,
       message: 'API Key 更新成功',
       data: {
         id: updatedKey._id,
         key: shouldRevealKey ? newKey : maskedKey,
+        keyPrefix: updatedKey.keyPrefix || null,
         name: updatedKey.name,
         isDefault: updatedKey.isDefault,
         enabled: updatedKey.enabled,

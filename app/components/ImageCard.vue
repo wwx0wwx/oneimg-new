@@ -115,7 +115,7 @@
       ]"
     >
       <Icon v-if="isVideo" name="heroicons:play" class="w-3 h-3" />
-      {{ ['pending', 'failed'].includes(image.moderationStatus) ? '待审核' : (image.visibility === 'private' ? '私有' : '公开') }} · {{ isVideo ? (image.format || 'video').toUpperCase() : (image.isWebp ? 'WebP' : (image.format || 'IMG').toUpperCase()) }}
+      {{ image.moderationStatus === 'failed' ? '审核失败' : (image.moderationStatus === 'pending' ? '待审核' : (image.visibility === 'private' ? '私有' : '公开')) }} · {{ isVideo ? (image.format || 'video').toUpperCase() : (image.isWebp ? 'WEBP' : (image.format || 'IMG').toUpperCase()) }}
     </div>
 
     <button class="absolute z-10 bottom-2 right-2 px-2 rounded bg-black/60 text-white" aria-label="更多操作"
@@ -208,9 +208,14 @@ function onImageError() {
   imageError.value = true
 }
 
-// 处理右键菜单 - 触发事件让父组件处理
+// 处理右键/更多操作菜单（兼容键盘 Enter/Space 激活时 clientX/clientY 为 0 的情况）
 function handleContextMenu(event) {
-  emit('contextmenu', event, props.image)
+  let coords = event
+  if (event && event.clientX === 0 && event.clientY === 0 && event.currentTarget?.getBoundingClientRect) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    coords = { clientX: rect.left, clientY: rect.bottom }
+  }
+  emit('contextmenu', coords, props.image)
 }
 
 // 处理图片点击

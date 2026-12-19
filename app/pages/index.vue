@@ -31,7 +31,7 @@
       </div>
 
       <div v-else-if="mediaStore.error" class="text-center py-16">
-        <Icon name="heroicons:wifi-slash" class="w-16 h-16 mx-auto text-red-300 mb-4" />
+        <Icon name="heroicons:exclamation-triangle" class="w-16 h-16 mx-auto text-red-300 mb-4" />
         <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-2">加载失败</h3>
         <p class="text-gray-500 dark:text-gray-400 mb-4">{{ mediaStore.error }}</p>
         <button class="btn-secondary" @click="mediaStore.retry()">重试</button>
@@ -44,18 +44,43 @@
         <p class="text-gray-400 dark:text-gray-500">{{ authStore.isAuthenticated ? '上传你的第一个媒体项吧' : '暂无公开媒体，账号由管理员分配' }}</p>
       </div>
 
-      <div v-else class="masonry-container">
-        <div v-for="(column, columnIndex) in mediaColumns" :key="columnIndex" class="masonry-column">
-          <div v-for="media in column" :key="media.id" class="masonry-item">
-            <ImageCard
-              :image="media"
-              :selected="mediaStore.selectedIds.includes(media.id)"
-              :selectable="authStore.isAuthenticated"
-              @click="openViewer(media)"
-              @select="mediaStore.toggleSelect(media.id)"
-              @delete="confirmDelete(media)"
-              @contextmenu="handleMediaContextMenu"
-            />
+      <div v-else class="space-y-4">
+        <!-- 基础筛选条（搜索文件名 / 类型 / 可见性） -->
+        <div v-if="mediaStore.mediaItems.length > 1 || filterKeyword || filterType !== 'all' || filterVisibility !== 'all'" class="flex flex-wrap items-center gap-2">
+          <input
+            v-model="filterKeyword"
+            type="search"
+            class="input !w-auto min-w-[180px] flex-1 sm:flex-none text-sm"
+            placeholder="搜索已加载文件名..."
+            aria-label="搜索已加载文件名"
+          />
+          <select v-model="filterType" class="input !w-auto text-sm" aria-label="筛选类型">
+            <option value="all">全部类型</option>
+            <option value="image">仅图片</option>
+            <option value="video">仅视频</option>
+          </select>
+          <select v-if="authStore.isAuthenticated" v-model="filterVisibility" class="input !w-auto text-sm" aria-label="筛选可见性">
+            <option value="all">全部可见性</option>
+            <option value="public">公开</option>
+            <option value="private">私有</option>
+          </select>
+        </div>
+        <div v-if="filteredMediaItems.length === 0" class="text-center py-12 text-gray-500 dark:text-gray-400">
+          没有匹配当前筛选条件的已加载媒体
+        </div>
+        <div v-else class="masonry-container">
+          <div v-for="(column, columnIndex) in mediaColumns" :key="columnIndex" class="masonry-column">
+            <div v-for="media in column" :key="media.id" class="masonry-item">
+              <ImageCard
+                :image="media"
+                :selected="mediaStore.selectedIds.includes(media.id)"
+                :selectable="authStore.isAuthenticated"
+                @click="openViewer(media)"
+                @select="mediaStore.toggleSelect(media.id)"
+                @delete="confirmDelete(media)"
+                @contextmenu="handleMediaContextMenu"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -154,9 +179,7 @@
             </button>
           </div>
 
-          <div v-if="authStore.isAuthenticated" class="border-t border-gray-200 dark:border-gray-700"></div>
-
-          <div v-if="canUseBranding" class="py-1">
+          <div v-if="canUseBranding" class="border-t border-gray-200 dark:border-gray-700 py-1">
             <button @click="handleSetAsBackgroundFromMenu" class="w-full px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors flex items-center gap-2">
               <Icon name="heroicons:photo" class="w-4 h-4 text-gray-400" />
               设为全局背景
@@ -167,9 +190,7 @@
             </button>
           </div>
 
-          <div v-if="authStore.isAuthenticated" class="border-t border-gray-200 dark:border-gray-700"></div>
-
-          <div v-if="authStore.isAdmin || (authStore.isAuthenticated && contextMenuMedia?.ownerId === authStore.user?.id)" class="py-1">
+          <div v-if="authStore.isAdmin || (authStore.isAuthenticated && contextMenuMedia?.ownerId === authStore.user?.id)" class="border-t border-gray-200 dark:border-gray-700 py-1">
             <button @click="handleDeleteFromMenu" class="w-full px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex items-center gap-2">
               <Icon name="heroicons:trash" class="w-4 h-4" />
               删除媒体
@@ -217,6 +238,9 @@ const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
 
 const columnCount = ref(2)
+const filterKeyword = ref('')
+const filterType = ref('all')
+const filterVisibility = ref('all')
 const viewerVisible = ref(false)
 const viewerMedia = ref(null)
 const showDeleteModal = ref(false)
@@ -254,9 +278,19 @@ function updateColumnCount() {
   else columnCount.value = 2
 }
 
+const filteredMediaItems = computed(() => {
+  const kw = filterKeyword.value.trim().toLowerCase()
+  return mediaStore.mediaItems.filter(item => {
+    if (filterType.value !== 'all' && item.mediaType !== filterType.value) return false
+    if (filterVisibility.value !== 'all' && item.visibility !== filterVisibility.value) return false
+    if (kw && !String(item.originalName || item.filename || '').toLowerCase().includes(kw)) return false
+    return true
+  })
+})
+
 const mediaColumns = computed(() => {
   const columns = Array.from({ length: columnCount.value }, () => [])
-  mediaStore.mediaItems.forEach((media, index) => {
+  filteredMediaItems.value.forEach((media, index) => {
     columns[index % columnCount.value].push(media)
   })
   return columns
@@ -270,9 +304,9 @@ const viewerMediaInfo = computed(() => {
   return `${filename} · ${typeText} · ${dimensionText}${formatFileSize(size)}`
 })
 
-// 链接格式化统一使用 shared/mediaLinks（与服务端单一实现，origin 注入站点前缀）
+// 链接格式化统一使用 shared/mediaLinks，优先采用后台配置的 siteUrl
 function formatLinkByType(type, item) {
-  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const origin = settingsStore.appSettings.siteUrl || (typeof window !== 'undefined' ? window.location.origin : '')
   return formatMediaLink(item, type, origin)
 }
 

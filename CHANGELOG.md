@@ -1,5 +1,24 @@
 ## Changelog
 
+### 2.3.9
+
+- **安全与 DoS 加固**：
+  - `upload-cap` 按匿名 / 登录 / URL 导入拆分并发槽位并仅拦截 POST 上传端点，`parseFormData` 增加接收超时与资源销毁，`urls.post.js` 在客户端断开时立即中止剩余下载。
+  - `netGuard.isPrivateIp` 改为 IPv6 16 位段规范化掩码判定，补齐 `::/128`、`::0`、展开形式回环/映射地址、`fe80::/10`、`ff00::/8`、`2001::/32`、`2001:db8::/32`、`64:ff9b:1::/48`、zone id 与 `localhost.` 拦截；双重记录含私网时保守拒绝。
+  - 匿名 `GET /api/images` 不再泄露 `apiKeyId` 并泛化 `uploadedByType`；禁用账户同时递增 `tokenVersion` 防止重新启用后旧 JWT 复活；服务端强制 `requirePasswordChange` 拦截；登录增加账号级限速。
+  - 收紧 SVG/MP4 内容嗅探（拒绝 HTML 伪装 SVG、按 ISO BMFF brand 白名单识别 MP4），全站 `sharp` 限制 `64MP` 像素上限防解压炸弹；`appLogo`/`backgroundUrl` 校验协议白名单；`playback.js`/`resolveSiteUrl` 仅在 `TRUST_PROXY=1` 时信任 `x-forwarded-proto`；HTML 响应补齐 `nosniff`/`Referrer-Policy` 并移除直连 `x-powered-by`；`rateLimit` Map 增加容量上限。
+- **核心修复**：
+  - 默认 API Key 直接以哈希写入并记录 `keyPrefix`（不再写入明文后立刻哈希导致丢失，列表不再截断 SHA-256 哈希）；数据库初始化完成前挂起 `/api/` 与 `/i/` 首屏请求消除启动竞态。
+  - URL 导入改为 `Accept-Encoding: identity` 并拒绝非 `identity` 压缩编码，结合 MIME 修正 `nameFromUrl`；支持 32 位未压缩 BMP、多行 Base64 与 `;charset=` 参数 Data URI。
+  - 公开且已过审的 `/i/` 响应启用 `public, max-age=0, must-revalidate` 配合 ETag/304，前端去掉随机 `?display=` 参数；TIFF 预览落盘至 `<dataDir>/cache/` 并加并发闸门与 ETag。
+  - 管理员预览接口补齐真实 HTTP `Range` 支持；`upload-policy` 强制要求 `revision` 防止绕过乐观锁；补齐空体/类型校验（杜绝 `null` 请求体引发 500）；`verify` 无效 Token 返回 401；同名更新不踢下线，改名同步 `images`/`apikeys` 冗余用户名；回收站永久删除级联清理审核任务；失败审核任务新增「人工放行」(`action: 'approve'`)；修复 `jwt.js` 并发初始化捕获。
+- **通知、审核与依赖清理**：
+  - 使用原生 `fetch` 重写 Telegram 渠道（修复视频上传误走 `sendPhoto` 与 Markdown 转义），**彻底移除 `node-telegram-bot-api` 及其废弃传递依赖 `request@2.88.2` / `form-data@2.3.3`**。
+  - 移除已下线且必崩的 `elysiatools` 适配器，独立 `NSFW_DETECTOR_API_KEY` 环境变量；修复 Server酱图片预览转义破坏与 `**bold**` 注入；支持清空 `telegram.chatId`/`email.*` 字段；Email 支持自定义 SMTP 与超时；Webhook 禁止覆盖 `Host`/`Content-Length` 且表单模板自动 URL 编码。
+- **新手体验与运维脚本**：
+  - 禁用上传区增加「前往登录」按钮；公开媒体 `/view/<uuid>` 支持免登录查看；设置页展示当前账号/角色、解释公告保存禁用原因、改用统一 `<Modal>`、修复 Logo/背景错误粘滞；通知关闭时隐藏渠道配置卡片；`/api` 同步全部 `?tab=` 参数；API Key 面板增加前缀、启停与重命名；修复键盘打开 `•••` 菜单定位；`ToggleSwitch` 补齐 `role="switch"` 与 `aria-checked`；首页增加基础搜索/类型/可见性筛选；`about` 页重写为面向普通用户的清晰说明；URL 导入增加取消按钮与非 JSON 错误兜底。
+  - `docker-compose.yml` 补齐 `build: .` 与环境变量参考，`Dockerfile` 预建 `/app/cache`；`reset-password.mjs` 增加属主校验与恢复，`purge-legacy-keys.mjs` 收紧备份权限为 `600`，`backup.sh` 增加同数据目录运行中进程检测。
+
 ### 2.3.8
 
 - 回收站支持查看、恢复和到期日。清空回收站与违规媒体前校验确认清单，过期清单返回 409。备份增加数据核对与校验和，支持在新目录恢复。

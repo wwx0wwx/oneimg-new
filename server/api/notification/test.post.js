@@ -9,6 +9,9 @@ export default defineEventHandler(async (event) => {
     await requireAdmin(event)
 
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
     const { webhook, telegram, email, serverchan, method } = body
 
     // 掩码密钥替换为库中真实值（GET 返回掩码，管理员刷新后再点测试时回传的是 ****）
@@ -24,11 +27,14 @@ export default defineEventHandler(async (event) => {
     }
 
     if (method === 'email') {
-      if (!email?.service || !email?.user || !email?.pass) {
-        throw createError({ statusCode: 400, message: '请提供完整的邮件配置（service、user、pass）' })
+      if ((!email?.service && !email?.host) || !email?.user || !email?.pass) {
+        throw createError({ statusCode: 400, message: '请提供完整的邮件配置（service 或 host，以及 user、pass）' })
       }
       const result = await testEmail({
-        service: email.service,
+        service: email.service || '',
+        host: email.host || '',
+        port: email.port || '',
+        secure: email.secure === true,
         user: email.user,
         pass: unmask(email.pass, current.email.pass),
         to: email.to || ''

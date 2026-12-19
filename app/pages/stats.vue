@@ -40,7 +40,10 @@
                 <span class="break-all">{{ row.name }} {{ formatFileSize(row.size) }}
                   <small v-if="row.deletedAt">到期 {{ expiry(row.deletedAt) }}</small>
                 </span>
-                <button class="btn-secondary shrink-0" @click="recover(row, group)">{{ group === 'trash' ? '恢复' : '重新送审' }}</button>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button class="btn-secondary shrink-0" @click="recover(row, group)">{{ group === 'trash' ? '恢复' : '重新送审' }}</button>
+                  <button v-if="group === 'failed'" class="btn-primary shrink-0 text-sm" @click="recover(row, 'approve')">人工放行</button>
+                </div>
               </li>
             </ul>
           </details>
@@ -250,7 +253,7 @@
       :title="previewingMedia?.originalName || '媒体预览'"
       :show-confirm="false"
       :show-cancel="false"
-      @close="showNsfwPreviewModal = false"
+      @close="closeNsfwPreview"
     >
       <div class="space-y-4">
         <div class="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
@@ -297,7 +300,7 @@
 
         <div class="flex items-center justify-end gap-3 pt-2 border-t border-gray-200 dark:border-gray-700">
           <button
-            @click="showNsfwPreviewModal = false"
+            @click="closeNsfwPreview"
             class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
           >
             关闭
@@ -405,11 +408,14 @@ async function prepareCleanup(kind) {
   } catch { toastStore.error('无法取得清单') }
 }
 async function recover(row, group) {
+  const action = group === 'trash' ? 'restore' : (group === 'approve' ? 'approve' : 'retry')
+  const tip = action === 'restore' ? '已恢复' : (action === 'approve' ? '已人工放行' : '已加入审核队列')
   try {
     await $fetch('/api/settings/recover', {
-      method: 'POST', headers: authStore.authHeader, body: { id: row.id, action: group === 'trash' ? 'restore' : 'retry' }
+      method: 'POST', headers: authStore.authHeader, body: { id: row.id, action }
     })
-    toastStore.success(group === 'trash' ? '已恢复' : '已加入审核队列')
+    notifyMediaChanges()
+    toastStore.success(tip)
     await fetchStats(true)
   } catch (e) { toastStore.error(e.data?.message || '操作失败') }
 }
@@ -491,6 +497,11 @@ function previewNsfwMedia(item) {
   showNsfwPreviewModal.value = true
 }
 
+function closeNsfwPreview() {
+  showNsfwPreviewModal.value = false
+  previewingMedia.value = null
+}
+
 function handlePreviewError() {
   toastStore.error('媒体预览加载失败，文件可能已被删除')
 }
@@ -506,9 +517,9 @@ async function unmarkNsfwMedia() {
     })
 
     if (response.success) {
+      notifyMediaChanges()
       toastStore.success(response.message || '已取消违规标记')
-      showNsfwPreviewModal.value = false
-      previewingMedia.value = null
+      closeNsfwPreview()
       await fetchNsfwMedia(nsfwPagination.page)
       await fetchStats(true)
     } else {
@@ -516,7 +527,7 @@ async function unmarkNsfwMedia() {
     }
   } catch (error) {
     console.error('取消违规标记失败:', error)
-    toastStore.error('取消违规标记失败')
+    toastStore.error(error?.data?.message || '取消违规标记失败')
   } finally {
     unmarkingNsfw.value = false
   }

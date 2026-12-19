@@ -93,7 +93,10 @@ export const useAuthStore = defineStore('auth', {
         this.logout()
         return false
       } catch (error) {
-        this.logout()
+        // 仅明确 401 才清理会话，避免瞬时网络抖动或 5xx 误登出
+        if (error?.statusCode === 401 || error?.response?.status === 401) {
+          this.logout()
+        }
         return false
       }
     },

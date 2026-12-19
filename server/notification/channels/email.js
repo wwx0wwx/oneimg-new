@@ -48,21 +48,28 @@ function buildEmailHtml(payload) {
 }
 
 function createTransporter(email) {
-  return nodemailer.createTransport({
-    service: email.service,
+  const base = {
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 15000,
     auth: {
       user: email.user,
       pass: email.pass
     }
-  })
+  }
+  if (email.host) {
+    const port = Number(email.port) || (email.secure ? 465 : 587)
+    return nodemailer.createTransport({ ...base, host: email.host, port, secure: !!email.secure })
+  }
+  return nodemailer.createTransport({ ...base, service: email.service })
 }
 
 export async function send(config, payload) {
   const { email } = config
 
-  if (!email.service || !email.user || !email.pass) {
+  if ((!email.service && !email.host) || !email.user || !email.pass) {
     console.warn('[Notification] Email 配置不完整')
-    return { success: false, error: 'Email 配置不完整（需要 service、user、pass）' }
+    return { success: false, error: 'Email 配置不完整（需要 service 或 host，以及 user、pass）' }
   }
 
   try {
@@ -86,8 +93,8 @@ export async function send(config, payload) {
 
 export async function test(emailConfig) {
   try {
-    if (!emailConfig.service || !emailConfig.user || !emailConfig.pass) {
-      return { success: false, error: '请提供完整的邮件配置（service、user、pass）' }
+    if ((!emailConfig.service && !emailConfig.host) || !emailConfig.user || !emailConfig.pass) {
+      return { success: false, error: '请提供完整的邮件配置（service 或 host，以及 user、pass）' }
     }
 
     const transporter = createTransporter(emailConfig)

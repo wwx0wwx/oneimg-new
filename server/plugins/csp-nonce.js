@@ -8,8 +8,15 @@ import crypto from 'crypto'
  * （样式注入无脚本执行风险，保留 unsafe-inline 是 SPA 的标准权衡）。
  */
 export default defineNitroPlugin((nitro) => {
+  nitro.hooks.hook('beforeResponse', (event) => {
+    try { event.node.res.removeHeader('x-powered-by') } catch {}
+  })
+
   nitro.hooks.hook('render:response', (response) => {
-    const headers = response.headers || {}
+    response.headers = response.headers || {}
+    const headers = response.headers
+    headers['X-Content-Type-Options'] = 'nosniff'
+    headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
     const contentType = String(headers['content-type'] || headers['Content-Type'] || '')
     if (!contentType.includes('text/html')) return
 

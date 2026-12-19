@@ -15,6 +15,7 @@ export default defineEventHandler(async (event) => {
       }
     }
   } catch (error) {
+    setResponseStatus(event, error.statusCode === 401 ? 401 : 500)
     return {
       success: false,
       authenticated: false,

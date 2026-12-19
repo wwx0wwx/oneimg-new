@@ -49,8 +49,7 @@ export function useMediaSrc(getMedia) {
       return
     }
 
-    // Chromium 在同一文档可直接复用解码后的像素。只对展示地址加版本，分享地址保持稳定。
-    if (url.startsWith('/i/')) url += (url.includes('?') ? '&' : '?') + 'display=' + Date.now() + '-' + token
+    // 使用稳定地址以配合服务端 ETag / 304 与 TIFF 预览缓存（不再每次渲染追加随机时间戳）
     if (!mediaRequiresAuth(media)) {
       src.value = url
       loading.value = false

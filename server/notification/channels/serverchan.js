@@ -5,6 +5,8 @@ import { isValidImageUrl } from '../template.js'
 
 const SERVERCHAN_API = 'https://sctapi.ftqq.com'
 
+const escapeMd = (v = '') => String(v).replace(/([\\_*`\[\]()])/g, '\\$1')
+
 async function postServerChan(sendKey, params) {
   // sendKey 进入 URL 路径，严格白名单校验（防注入）
   if (!/^[A-Za-z0-9_]+$/.test(String(sendKey))) {
@@ -41,29 +43,26 @@ export async function send(config, payload) {
     const imageUrl = payload.data?.url || payload.data?.imageUrl
     const hasValidImageUrl = isValidImageUrl(imageUrl)
 
-    // 构建消息内容（Markdown 格式）
-    let content = payload.message
-    if (hasValidImageUrl) {
-      content += `\n\n![图片预览](${imageUrl})`
+    // 先转义动态字段再拼接固定 Markdown 结构，避免破坏图片预览语法且防止注入 **bold**
+    const parts = [escapeMd(payload.message)]
+    if (hasValidImageUrl && payload.data?.uploaderType !== 'video') {
+      const safeUrl = String(imageUrl).replace(/\(/g, '%28').replace(/\)/g, '%29')
+      parts.push(`![图片预览](${safeUrl})`)
     }
 
     if (payload.data && Object.keys(payload.data).length > 0) {
-      content += '\n\n### 详细信息\n'
+      const lines = ['### 详细信息']
       for (const [key, value] of Object.entries(payload.data)) {
         if (key === 'url' || key === 'imageUrl') continue
         const displayValue = typeof value === 'object' ? JSON.stringify(value) : value
-        content += `\n- **${key}**: ${displayValue}`
+        lines.push(`- **${escapeMd(key)}**: ${escapeMd(String(displayValue))}`)
       }
+      parts.push(lines.join('\n'))
     }
 
-    // 先转义再拼接（转义加粗标记外的部分；括号也需转义防链接注入）
-    const escapeMd = (v = '') => String(v).replace(/([_*`\[\]()])/g, '\\$1')
     await postServerChan(serverchan.sendKey, new URLSearchParams({
       text: escapeMd(payload.title),
-      desp: content
-        .split(/(\*\*[^*]+\*\*)/)  // 保留 **bold** 标记
-        .map(part => part.startsWith('**') ? part : escapeMd(part))
-        .join('')
+      desp: parts.join('\n\n')
     }))
 
     console.log('[Notification] Server酱通知发送成功:', payload.title)

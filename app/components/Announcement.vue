@@ -26,7 +26,7 @@
           </div>
 
           <!-- 内容 -->
-          <div class="mb-6 prose prose-sm dark:prose-invert max-w-none">
+          <div class="mb-6 text-sm text-gray-700 dark:text-gray-200 space-y-2 break-words [&_a]:underline [&_a]:text-primary-600 dark:[&_a]:text-primary-400">
             <div v-html="content"></div>
           </div>
 
@@ -62,13 +62,22 @@
           <!-- 横幅同样渲染服务端净化后的 HTML（与弹窗一致，避免显示源码标签） -->
           <div class="announcement-text truncate-content" v-html="content"></div>
         </div>
-        <button
-          @click="close"
-          class="flex-shrink-0 w-8 h-8 flex items-center justify-center hover:bg-white/20 rounded-lg transition-colors"
-          title="关闭公告"
-        >
-          <Icon name="heroicons:x-mark" class="w-5 h-5" />
-        </button>
+        <div class="flex items-center gap-1 flex-shrink-0">
+          <button
+            @click="dismissForDay"
+            class="px-2 py-1 text-xs hover:bg-white/20 rounded-lg transition-colors whitespace-nowrap"
+          >
+            不再提示
+          </button>
+          <button
+            @click="close"
+            class="w-8 h-8 flex items-center justify-center hover:bg-white/20 rounded-lg transition-colors"
+            title="关闭公告"
+            aria-label="关闭公告"
+          >
+            <Icon name="heroicons:x-mark" class="w-5 h-5" />
+          </button>
+        </div>
       </div>
     </div>
   </Transition>

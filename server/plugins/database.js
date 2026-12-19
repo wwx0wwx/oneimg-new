@@ -1,5 +1,5 @@
-import db from '../utils/db.js'
-import { migrateApiKeysToHash } from '../utils/apiKeyHash.js'
+import db, { setDatabaseReady } from '../utils/db.js'
+import { migrateApiKeysToHash, generateApiKey, hashApiKey } from '../utils/apiKeyHash.js'
 import { DEFAULT_APP_SETTINGS } from '../utils/appSettingsDefaults.js'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
@@ -31,10 +31,11 @@ async function initDefaultApiKey() {
   const existingKey = await db.apikeys.findOne({ isDefault: true })
   if (!existingKey) {
     const defaultAdmin = await db.users.findOne({ role: 'admin', status: { $ne: 'disabled' } })
-    const apiKey = `sk-${uuidv4().replace(/-/g, '')}`
+    const apiKey = generateApiKey()
     await db.apikeys.insert({
       _id: uuidv4(),
-      key: apiKey,
+      key: hashApiKey(apiKey),
+      keyPrefix: apiKey.slice(0, 7),
       name: '默认密钥',
       isDefault: true,
       enabled: true,
@@ -43,7 +44,7 @@ async function initDefaultApiKey() {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     })
-    console.log('[Database] 默认 API Key 已创建')
+    console.log('[Database] 默认 API Key 记录已创建（仅保存哈希；首次使用请在后台「API Key」中点击「重新生成」获取明文）')
   }
 }
 
@@ -112,6 +113,9 @@ export async function initDatabase() {
   }
 }
 
+const initPromise = initDatabase()
+setDatabaseReady(initPromise)
+
 export default defineNitroPlugin(async () => {
-  await initDatabase()
+  await initPromise
 })

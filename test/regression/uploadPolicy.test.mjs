@@ -17,7 +17,8 @@ test('策略: 新端点返回完整 uploadPolicy 模型', async () => {
 
 test('策略: 新端点写 → 旧端点视图同步', async () => {
   const token = await login()
-  await api('/api/upload-policy', { method: 'PUT', token, body: { defaultUserVisibility: 'public', limits: { anonymousPerMin: 12 } } })
+  const cur = (await api('/api/upload-policy', { token })).json.data
+  await api('/api/upload-policy', { method: 'PUT', token, body: { revision: cur.revision, defaultUserVisibility: 'public', limits: { anonymousPerMin: 12 } } })
   const media = await api('/api/media/config', { token })
   assert.equal(media.json.data.defaultUserVisibility, 'public', 'mediaConfig 视图同步')
   const pub = await api('/api/config/public', { token })

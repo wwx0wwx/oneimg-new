@@ -23,8 +23,14 @@ export async function login(username = 'oneimg-admin', password = ADMIN_PW) {
   if (sessions.has(username)) return sessions.get(username)
   const { json } = await api('/api/auth/login', { method: 'POST', body: { username, password } })
   if (!json?.data?.token) throw Error('临时账号登录失败')
-  sessions.set(username, json.data.token)
-  return json.data.token
+  let token = json.data.token
+  if (json.data.user?.requirePasswordChange) {
+    const nextPassword = `${password}-Rotated1!`
+    const pw = await api('/api/admin/password', { method: 'PUT', token, body: { oldPassword: password, newPassword: nextPassword } })
+    if (pw.json?.data?.token) token = pw.json.data.token
+  }
+  sessions.set(username, token)
+  return token
 }
 
 import { MIME_BY_EXT } from '../../shared/mediaFormats.js'

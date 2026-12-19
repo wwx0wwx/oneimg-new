@@ -1,3 +1,4 @@
+import net from 'net'
 import db from './db.js'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -5,16 +6,31 @@ import { v4 as uuidv4 } from 'uuid'
  * IP 黑名单管理工具
  */
 
+export function normalizeBlacklistIp(ip = '') {
+  const trimmed = String(ip || '').trim().replace(/^\[|\]$/g, '').toLowerCase()
+  if (!trimmed || trimmed === 'unknown') return ''
+  if (net.isIPv4(trimmed)) return trimmed
+  if (net.isIPv6(trimmed)) {
+    try {
+      return new URL(`http://[${trimmed}]/`).hostname.replace(/^\[|\]$/g, '')
+    } catch {
+      return trimmed
+    }
+  }
+  return trimmed
+}
+
 /**
  * 检查 IP 是否在黑名单中
  * @param {string} ip - IP 地址
  * @returns {Promise<boolean>}
  */
 export async function isBlacklisted(ip) {
-  if (!ip || ip === 'unknown') {
+  const normalized = normalizeBlacklistIp(ip)
+  if (!normalized) {
     return false
   }
-  const record = await db.ipBlacklist.findOne({ ip })
+  const record = await db.ipBlacklist.findOne({ ip: normalized })
   return !!record
 }
 
@@ -25,25 +41,26 @@ export async function isBlacklisted(ip) {
  * @returns {Promise<object>}
  */
 export async function addToBlacklist(ip, reason = '') {
-  if (!ip || ip === 'unknown') {
+  const normalized = normalizeBlacklistIp(ip)
+  if (!normalized) {
     return { success: false, error: '无效的 IP 地址' }
   }
 
   // 检查是否已在黑名单中
-  const existing = await db.ipBlacklist.findOne({ ip })
+  const existing = await db.ipBlacklist.findOne({ ip: normalized })
   if (existing) {
     return { success: false, error: 'IP 已在黑名单中', existing: true }
   }
 
   const record = {
     _id: uuidv4(),
-    ip: ip,
+    ip: normalized,
     reason: reason,
     createdAt: new Date().toISOString()
   }
 
   await db.ipBlacklist.insert(record)
-  console.log(`[IPBlacklist] IP ${ip} 已加入黑名单: ${reason}`)
+  console.log(`[IPBlacklist] IP ${normalized} 已加入黑名单: ${reason}`)
 
   return { success: true, record }
 }

@@ -39,21 +39,14 @@ export const MODERATION_PROVIDERS = {
   nsfwdet: {
     name: 'NSFW Detector',
     apiUrl: 'https://nsfwdet.com/api/v1/detect-nsfw',
-    // 注意：env 密钥不写入默认配置对象——否则会被持久化进 settings.db
-    // 并经管理端 GET 原样回显。运行时由 detect() 的 env 回退提供
+    // 注意：env 密钥不写入默认配置对象——运行时由 detect() 的 env 回退提供
     apiKey: '',
     threshold: 0.5
-  },
-  elysiatools: {
-    name: 'Elysia Tools',
-    uploadUrl: 'https://elysiatools.com/upload/nsfw-image-detector',
-    apiUrl: 'https://elysiatools.com/zh/api/tools/nsfw-image-detector'
-    // 不需要 API Key 和阈值配置，使用 isSafe 字段判断
   },
   'nsfw_detector': {
     name: 'nsfw_detector',
     apiUrl: '',  // 需在设置中自行配置
-    apiKey: '',  // 如需认证需自行配置
+    apiKey: '',  // 如需认证可通过 NSFW_DETECTOR_API_KEY 提供
     threshold: 0.8  // 违规阈值，默认80%，nsfw值超过此阈值判定为违规
   }
 }
@@ -62,7 +55,7 @@ export const MODERATION_PROVIDERS = {
 export function getDefaultContentSafetyConfig() {
   return {
     enabled: false,
-    provider: 'nsfwdet',  // 默认使用 nsfwdet（elysiatools API 已下线）
+    provider: 'nsfwdet',
     autoBlacklistIp: false,  // 是否自动将违规 IP 加入黑名单
     providers: Object.fromEntries(
       Object.entries(MODERATION_PROVIDERS).map(([key, config]) => [
@@ -177,160 +170,22 @@ const providerAdapters = {
   },
 
   /**
-   * elysiatools.com 适配器
-   * 流程：1. 先上传图片到 upload 接口  2. 用返回的 filePath 调用检测接口
-   * Upload: https://elysiatools.com/upload/nsfw-image-detector
-   * API: https://elysiatools.com/zh/api/tools/nsfw-image-detector
-   * Response: { data: { isSafe: true/false, ... } }
-   */
-  elysiatools: {
-    name: MODERATION_PROVIDERS.elysiatools.name,
-    defaultUploadUrl: MODERATION_PROVIDERS.elysiatools.uploadUrl,
-    defaultApiUrl: MODERATION_PROVIDERS.elysiatools.apiUrl,
-
-    /**
-     * 调用API进行检测
-     * @param {Buffer} imageBuffer - 图片二进制数据
-     * @param {string} filename - 文件名
-     * @param {object} config - 厂商配置
-     * @returns {Promise<object>} - { success, isNsfw, score, rawResult, error }
-     */
-    async detect(imageBuffer, filename, config) {
-      try {
-        const uploadUrl = config.uploadUrl || this.defaultUploadUrl
-        const apiUrl = config.apiUrl || this.defaultApiUrl
-        const FormData = (await import('form-data')).default
-
-        // 第一步：上传图片
-        const uploadFormData = new FormData()
-        uploadFormData.append('file', imageBuffer, {
-          filename: filename,
-          contentType: getMimeTypeByExtension(filename)
-        })
-
-        const uploadHeaders = {
-          ...uploadFormData.getHeaders()
-        }
-        const uploadBuffer = uploadFormData.getBuffer()
-
-        let uploadResponse
-        try {
-          uploadResponse = await pinnedFetch(uploadUrl, {
-            method: 'POST',
-            body: uploadBuffer,
-            headers: uploadHeaders,
-            timeoutMs: 30000
-          })
-        } catch (err) {
-          return { success: false, error: `上传失败: ${err.message}` }
-        }
-
-        if (uploadResponse.status < 200 || uploadResponse.status >= 300) {
-          return {
-            success: false,
-            error: `上传失败: HTTP ${uploadResponse.status}`
-          }
-        }
-
-        let uploadResult
-        try {
-          uploadResult = JSON.parse(uploadResponse.body.toString('utf8'))
-        } catch {
-          return { success: false, error: '上传响应不是有效 JSON' }
-        }
-
-        if (!uploadResult.filePath) {
-          return {
-            success: false,
-            error: '上传响应中缺少 filePath'
-          }
-        }
-
-        // 第二步：调用检测接口（使用 JSON 格式）
-        let detectResponse
-        try {
-          detectResponse = await pinnedFetch(apiUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            timeoutMs: 30000,
-            body: JSON.stringify({
-              imageFile: uploadResult.filePath,
-              sensitivity: 0.5,
-              analysisMode: 'auto'
-            })
-          })
-        } catch (err) {
-          return { success: false, error: `检测失败: ${err.message}` }
-        }
-
-        if (detectResponse.status < 200 || detectResponse.status >= 300) {
-          return {
-            success: false,
-            error: `检测失败: HTTP ${detectResponse.status}`
-          }
-        }
-
-        let result
-        try {
-          result = JSON.parse(detectResponse.body.toString('utf8'))
-        } catch {
-          return { success: false, error: '检测响应不是有效 JSON' }
-        }
-
-        // 解析响应 - 使用 isSafe 字段判断
-        if (!result.data) {
-          return {
-            success: false,
-            error: 'API返回数据格式错误'
-          }
-        }
-        const isSafe = result.data.data.isSafe === true
-        const confidence = result.data.confidence || 0
-
-        return {
-          success: true,
-          isNsfw: !isSafe,
-          score: isSafe ? 0 : (100 - confidence) / 100,  // 转换为 0-1 的分数
-          rawResult: result
-        }
-      } catch (error) {
-        return {
-          success: false,
-          error: error.message || '检测请求失败'
-        }
-      }
-    }
-  },
-
-  /**
    * nsfw_detector 适配器（自建服务）
    * API: 需在设置中自行配置
    * Request: multipart/form-data, file 字段
-   * Response（按本适配器的实际解析实现，自建服务需返回该结构）:
-   *   { status: "success", result: { sfw: 0.0014, nsfw: 0.9986 } }
+   * Response: { status: "success", result: { sfw: 0.0014, nsfw: 0.9986 } }
    * 判定：result.nsfw >= threshold（默认 0.8）为违规。
-   * 注意：与旧注释中的 { code, msg, data:{nsfw} } 结构不同——如你的自建
-   * 服务返回的是旧结构，请调整服务端返回或修改下方解析代码。
    */
   'nsfw_detector': {
     name: MODERATION_PROVIDERS['nsfw_detector'].name,
     defaultApiUrl: MODERATION_PROVIDERS['nsfw_detector'].apiUrl,
     defaultApiKey: MODERATION_PROVIDERS['nsfw_detector'].apiKey,
 
-    /**
-     * 调用API进行检测
-     * @param {Buffer} imageBuffer - 图片二进制数据
-     * @param {string} filename - 文件名
-     * @param {object} config - 厂商配置
-     * @returns {Promise<object>} - { success, isNsfw, score, rawResult, error }
-     */
     async detect(imageBuffer, filename, config) {
       try {
         const apiUrl = config.apiUrl || this.defaultApiUrl
-        // 密钥优先级：库中配置 > 环境变量（默认配置恒空串，env 不落库）
-        const apiKey = config.apiKey || process.env.NSFWDET_API_KEY || this.defaultApiKey
+        // 使用独立环境变量，避免与 nsfwdet 密钥串用泄露
+        const apiKey = config.apiKey || process.env.NSFW_DETECTOR_API_KEY || this.defaultApiKey
 
         if (!apiUrl) {
           return { success: false, error: 'nsfw_detector 服务 API 地址未配置，请在设置中配置' }
@@ -348,7 +203,7 @@ const providerAdapters = {
         })
 
         if (result.status !== 'success') {
-          return { success: false, error: `API返回错误: ${JSON.stringify(result) || 'unknown error'}` }
+          return { success: false, error: `API返回错误状态: ${String(result.status || 'unknown').slice(0, 64)}` }
         }
 
         // 使用配置的阈值判断是否违规（默认80%）

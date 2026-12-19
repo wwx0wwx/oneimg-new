@@ -3,6 +3,20 @@ import { DEFAULT_APP_SETTINGS } from '../../utils/appSettingsDefaults.js'
 import { requireAdmin } from '../../utils/auth.js'
 import { sanitizeAnnouncementHtml } from '../../utils/announcement.js'
 
+function validateAssetUrl(raw, label) {
+  const val = String(raw || '').trim()
+  if (!val) return ''
+  if (val.startsWith('/') && !val.startsWith('//')) return val
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i.test(val)) return val
+  try {
+    const parsed = new URL(val)
+    if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+      return val
+    }
+  } catch {}
+  throw createError({ statusCode: 400, message: `${label} 仅支持 HTTP/HTTPS 图片链接、站内相对路径或常见图片 Data URI` })
+}
+
 export default defineEventHandler(async (event) => {
   try {
     await requireAdmin(event)
@@ -11,20 +25,23 @@ export default defineEventHandler(async (event) => {
     const currentValue = currentSettings?.value || JSON.parse(JSON.stringify(DEFAULT_APP_SETTINGS))
 
     const body = await readBody(event)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
     const updatedValue = { ...currentValue }
 
     if (body.supportContact !== undefined) updatedValue.supportContact = String(body.supportContact).trim().slice(0, 200)
 
     if (body.appName !== undefined) {
-      updatedValue.appName = String(body.appName || 'OneImg').trim() || 'OneImg'
+      updatedValue.appName = String(body.appName || 'OneImg').trim().slice(0, 64) || 'OneImg'
     }
 
     if (body.appLogo !== undefined) {
-      updatedValue.appLogo = String(body.appLogo || '').trim()
+      updatedValue.appLogo = validateAssetUrl(body.appLogo, 'Logo URL')
     }
 
     if (body.backgroundUrl !== undefined) {
-      updatedValue.backgroundUrl = String(body.backgroundUrl || '').trim()
+      updatedValue.backgroundUrl = validateAssetUrl(body.backgroundUrl, '背景图片 URL')
     }
 
     if (body.backgroundBlur !== undefined) {

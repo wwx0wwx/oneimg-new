@@ -2,10 +2,12 @@ import db from '../../utils/db.js'
 import { requireAdmin } from '../../utils/auth.js'
 
 function serializeApiKey(key = {}) {
+  // 不再截断 SHA-256 哈希充当掩码；仅展示创建/迁移时记录的明文前缀（若有）
+  const masked = key.keyPrefix ? `${key.keyPrefix}****` : '****'
   return {
     id: key._id,
-    // 列表一律掩码展示（完整值仅创建/重生成响应中一次性返回）
-    key: key.key ? key.key.slice(0, 7) + '****' + key.key.slice(-4) : key.key,  // 掩码哈希值
+    key: masked,
+    keyPrefix: key.keyPrefix || null,
     name: key.name,
     isDefault: key.isDefault || false,
     enabled: key.enabled !== false,

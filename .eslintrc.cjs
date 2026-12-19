@@ -46,8 +46,6 @@ module.exports = {
     '$fetch': 'readonly',
     // Custom composables（Nuxt auto-imports from app/composables/）
     useMediaSrc: 'readonly',
-    useConfigForm: 'readonly',
-    useConvertToggle: 'readonly',
     defineNuxtPlugin: 'readonly',
     // server/utils auto-imports（Nitro 扫描 server/utils 目录下的导出）
     USER_ROLES: 'readonly',

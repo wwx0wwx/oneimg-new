@@ -42,7 +42,22 @@ async function serve(dir, run, mock = false, proxy = false) {
         return result
       }
       const json = await res.json()
-      if (path === 'auth/login') token = json.data.token
+      if (path === 'auth/login') {
+        token = json.data.token
+        if (json.data.user?.requirePasswordChange && !body.skipRotate) {
+          const rotated = `${body.password}-Rotated1!`
+          const pwRes = await fetch('http://127.0.0.1:' + port + '/api/admin/password', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ oldPassword: body.password, newPassword: rotated })
+          })
+          if (pwRes.ok) {
+            const pwJson = await pwRes.json()
+            token = pwJson.data.token
+            return { ...json.data, token, rotatedPassword: rotated }
+          }
+        }
+      }
       return json.data || json
     }
     await run(api, log.match(/OneImg@[A-Za-z0-9_-]+/)?.[0], child.pid,port)
@@ -67,7 +82,10 @@ async function concurrency() {
   await makePng(dir+'/fixture.png')
   await serve(dir,async (api,initial,pid,port)=>{
     await login(api,initial)
-    const configure=body=>api('upload-policy','PUT',body)
+    const configure=async body=>{
+      const cur=await api('upload-policy')
+      return api('upload-policy','PUT',{revision:cur.revision,...body})
+    }
     await configure({ allowAnonymousUpload:true, allowConcurrent:false, limits:{ anonymousPerMin:2 } })
     const endpoint='http://127.0.0.1:'+port+'/api/upload/public'
     const bytes=readFileSync(dir+'/fixture.png')
@@ -102,14 +120,18 @@ async function notifications() {
   const dir = root+'/notify'
   mkdirSync(dir)
   await makePng(dir+'/test.png')
-  await serve(dir,async (api,initial)=>{
+  await serve(dir,async (api,initial,_pid,port)=>{
     const password=randomUUID()
-    await login(api,initial)
+    const adminPw = (await login(api,initial)).rotatedPassword || initial
     await api('users','POST',{username:'reader',password})
     const base='https://203.0.113.8'
     await api('notification','PUT',{enabled:true,method:'webhook',webhook:{url:base+'/notify'}})
-    await api('auth/login','POST',{ username:'reader',password })
-    await login(api,initial)
+    const rLogin = await fetch('http://127.0.0.1:' + port + '/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'reader', password })
+    })
+    assert.equal(rLogin.status, 200)
+    await login(api,adminPw)
     const base64 = 'data:image/png;base64,' + readFileSync(dir+'/test.png').toString('base64')
     await api('upload/private','POST',{base64})
     const download=base+'/download'
@@ -131,11 +153,12 @@ async function recovery() {
   await makePng(png)
   let owner, password, key
   await serve(data, async (api, initial) => {
-    password = initial
-    await login(api, initial)
+    const authRes = await login(api, initial)
+    password = authRes.rotatedPassword || initial
     owner = (await api('users'))[0].id
     key = (await api('apikeys','POST',{ name:'sample', ownerUserId:owner })).id
-    await api('upload-policy','PUT',{ limits:{ authenticatedPerMin:47 } })
+    const curPolicy = await api('upload-policy')
+    await api('upload-policy','PUT',{ revision:curPolicy.revision, limits:{ authenticatedPerMin:47 } })
     await api('notification','PUT',{ enabled:false,telegram:{ token:marker } })
     for(const visibility of ['public','private']) {
       const base64 = 'data:image/png;base64,' + readFileSync(png).toString('base64')
@@ -165,7 +188,7 @@ async function recovery() {
   })
   script([process.execPath,'scripts/reset-password.mjs','oneimg-admin'],true,{ ...env,ONEIMG_DATA_DIR:restored },reset)
   await serve(restored, async api=>{
-    await login(api,reset)
+    await api('auth/login', 'POST', { username:'oneimg-admin', password:reset })
     assert.equal((await api('users'))[0].id,owner)
     assert.equal((await api('images')).pagination.total,2)
   })
@@ -192,7 +215,7 @@ async function queue() {
   const file=dir+'/db/moderation_tasks.db'
   writeFileSync(file,tasks.join('\n')+'\n')
   await makePng(dir+'/uploads/1.png')
-  await serve(dir,async (api,initial)=>{
+  await serve(dir,async (api,initial,_pid,port)=>{
     await login(api,initial)
     let failed=[]
     for(let i=0;i<16 && failed.length<2;i++){
@@ -204,7 +227,9 @@ async function queue() {
     assert.equal([...state.values()].filter(s=>s==='error').length,51)
     assert.equal((await api('images','GET',undefined,200,true)).pagination.total,0)
     await api('settings/recover','POST',{id:'1',action:'retry'},409)
-    console.log('PASS legacy pending, 50 exhausted tasks, next task closed, guest hidden, disabled retry 409')
+    await api('settings/recover','POST',{id:'1',action:'approve'},200)
+    assert.equal((await api('images','GET',undefined,200,true)).pagination.total,1)
+    console.log('PASS legacy pending, 50 exhausted tasks, next task closed, guest hidden, disabled retry 409, manual approve 200')
   })
 }
 async function capacity(n) {

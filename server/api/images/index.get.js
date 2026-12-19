@@ -14,11 +14,13 @@ export default defineEventHandler(async (event) => {
     const isAdmin = !!(user && isAdminUser(user))
     const items = result.items.map(item => {
       const resp = buildMediaResponse(item, siteUrl)
-      // 账号枚举防护：非管理员且非本人视角下不回传真实用户名/用户ID
+      // 账号枚举与内部标识防护：非管理员且非本人视角下不回传真实用户名/用户ID/API Key ID
       if (!isAdmin && (!user || item.ownerId !== user._id)) {
         resp.ownerName = '用户'
         resp.uploadedBy = '用户'
         resp.ownerId = null
+        resp.apiKeyId = null
+        resp.uploadedByType = item.uploadedByType === 'public' ? 'public' : 'user'
       }
       return resp
     })

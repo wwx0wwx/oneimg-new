@@ -83,7 +83,7 @@ function normalizeAllowedExtensions(value) {
 // （与 config/public.put 同标准——PUT /api/upload-policy 的整体透传
 //  不能成为绕过密钥剥离的后门）
 function sanitizeContentSafety(cs = {}) {
-  const KNOWN_PROVIDERS = ['nsfwdet', 'elysiatools', 'nsfw_detector']
+  const KNOWN_PROVIDERS = ['nsfwdet', 'nsfw_detector']
   const providers = {}
   for (const key of KNOWN_PROVIDERS) {
     if (cs.providers && cs.providers[key] && typeof cs.providers[key] === 'object') {
@@ -92,7 +92,7 @@ function sanitizeContentSafety(cs = {}) {
   }
   return {
     enabled: cs.enabled === true,
-    provider: typeof cs.provider === 'string' ? cs.provider : 'nsfwdet',
+    provider: typeof cs.provider === 'string' && KNOWN_PROVIDERS.includes(cs.provider) ? cs.provider : 'nsfwdet',
     autoBlacklistIp: cs.autoBlacklistIp === true,
     providers
   }
@@ -167,10 +167,11 @@ export async function getUploadPolicy() {
 }
 
 // 单一写入口。以数据库条件更新防止并发请求用过期表单覆盖新策略。
-export async function saveUploadPolicy(policy) {
+export async function saveUploadPolicy(policy, { requireRevision = false } = {}) {
   const doc = await db.settings.findOne({ key: 'uploadPolicy' })
   const expected = doc?.value?.revision || 'initial'
   const conflict = () => createError({ statusCode: 409, message: '策略已被修改，请刷新后重试' })
+  if (doc && requireRevision && !policy.revision) throw conflict()
   if (policy.revision && policy.revision !== expected) throw conflict()
   if (!Array.isArray(policy.allowedExtensions) || !policy.allowedExtensions.length ||
     policy.allowedExtensions.some(ext => !ALL_MEDIA_FORMATS.includes(normalizeExtension(ext)))) {
@@ -186,7 +187,7 @@ export async function saveUploadPolicy(policy) {
     }
   }
   if (merged.processing.quality > 100 || Object.values(merged.sizeLimits).some(size => size > 100 * 1024 * 1024)) {
-    throw createError({ statusCode: 400, message: '质量及单文件上限均不可超过 100' })
+    throw createError({ statusCode: 400, message: '图片质量不可超过 100，单文件上限不可超过 100MB' })
   }
   const fields = { value: merged, updatedAt: new Date().toISOString() }
   if (!doc) await db.settings.insert({ key: 'uploadPolicy', ...fields })

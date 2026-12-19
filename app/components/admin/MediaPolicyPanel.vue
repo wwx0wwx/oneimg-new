@@ -17,7 +17,7 @@
             <input class="input" type="number" min="1" max="100" required v-model.number="sizes[role]" />
           </label>
         </div>
-        <label class="block">网页登录后默认可见性
+        <label class="block">网页登录后默认可见性（认证 API 省略时仍默认私有）
           <select v-model="form.defaultUserVisibility" class="input">
             <option value="private">仅本人及管理员</option><option value="public">所有访客</option>
           </select>
@@ -32,25 +32,39 @@
         </div>
         <h3 class="font-semibold pt-3">匿名权限与频率</h3>
         <label class="block"><input type="checkbox" v-model="form.allowAnonymousUpload" /> 允许匿名公开上传</label>
-        <label class="block"><input type="checkbox" v-model="form.allowConcurrent" /> 允许同一 IP 同时匿名上传</label>
+        <label v-if="form.allowAnonymousUpload" class="block"><input type="checkbox" v-model="form.allowConcurrent" /> 允许同一 IP 同时匿名上传</label>
         <div class="grid sm:grid-cols-2 gap-3">
           <label v-for="(label, key) in limits" :key="key">{{ label }}（次/IP/分钟）
             <input class="input" type="number" min="1" max="1000" required v-model.number="form.limits[key]" />
           </label>
         </div>
         <h3 class="font-semibold pt-3">内容审核</h3>
-        <p class="text-sm text-amber-600">开启后所有新图片（包括私有图片）都会送到所选服务。待审及失败项保持隐藏，可在统计页重审。</p>
+        <p class="text-sm text-amber-600">开启后所有新图片（包括私有图片）都会送到所选服务。待审及失败项保持隐藏，可在统计页重审或人工放行。</p>
         <label class="block"><input type="checkbox" v-model="form.contentSafety.enabled" /> 启用图片审核</label>
-        <div v-if="form.contentSafety.enabled" class="space-y-2">
+        <div v-if="form.contentSafety.enabled" class="space-y-3">
           <select v-model="form.contentSafety.provider" class="input" aria-label="审核服务">
             <option v-if="form.contentSafety.provider === 'elysiatools'" value="elysiatools" disabled>旧服务已下线，请重新选择</option>
-            <option value="nsfwdet">nsfwdet.com（需服务端配置）</option>
-            <option value="nsfw_detector">自建 nsfw_detector</option>
+            <option value="nsfwdet">nsfwdet.com（密钥通过环境变量 NSFWDET_API_KEY 配置）</option>
+            <option value="nsfw_detector">自建 nsfw_detector（密钥通过环境变量 NSFW_DETECTOR_API_KEY 配置）</option>
           </select>
-          <label v-if="form.contentSafety.provider === 'nsfw_detector'" class="block">自建服务公网地址
-            <input class="input" type="url" required v-model="form.contentSafety.providers.nsfw_detector.apiUrl" />
+          <label v-if="form.contentSafety.provider === 'nsfwdet'" class="block">判定阈值（0–1，默认 0.5）
+            <input class="input" type="number" step="0.05" min="0" max="1" v-model.number="form.contentSafety.providers.nsfwdet.threshold" />
           </label>
-          <label><input type="checkbox" v-model="form.contentSafety.autoBlacklistIp" /> 违规时自动拉黑来源 IP</label>
+          <template v-if="form.contentSafety.provider === 'nsfw_detector'">
+            <label class="block">自建服务公网地址
+              <input class="input" type="url" required v-model="form.contentSafety.providers.nsfw_detector.apiUrl" placeholder="https://example.com/detect" />
+            </label>
+            <label class="block">判定阈值（0–1，默认 0.8）
+              <input class="input" type="number" step="0.05" min="0" max="1" v-model.number="form.contentSafety.providers.nsfw_detector.threshold" />
+            </label>
+            <p class="text-xs text-gray-500">自建服务需接收 multipart <code>file</code> 字段并返回 <code>{"status":"success","result":{"nsfw":0.1}}</code>。</p>
+          </template>
+          <label class="block">
+            <input type="checkbox" v-model="form.contentSafety.autoBlacklistIp" /> 违规时自动拉黑来源 IP
+          </label>
+          <p v-if="form.contentSafety.autoBlacklistIp" class="text-xs text-amber-600">
+            警告：若位于共享 NAT、代理或管理员本人误传违规图，该来源 IP 的所有上传都会被拦截。
+          </p>
         </div>
         <button class="btn-primary block mt-4" type="submit">{{ saving ? '保存中…' : '保存上传策略' }}</button>
       </fieldset>
@@ -71,8 +85,10 @@ const error = ref('')
 const roles = { anonymous: '访客', user: '普通用户', admin: '管理员' }
 const limits = { anonymousPerMin: '访客', authenticatedPerMin: '登录上传', urlImportPerMin: 'URL 导入', loginPerMin: '登录' }
 function populate(data) {
+  data.contentSafety.providers ||= {}
+  data.contentSafety.providers.nsfwdet ||= { apiUrl: 'https://nsfwdet.com/api/v1/detect-nsfw', threshold: 0.5 }
   data.contentSafety.providers.nsfw_detector ||= { apiUrl: '', threshold: 0.8 }
-  for (const key in roles) sizes[key] = data.sizeLimits[key] / 1048576
+  for (const key in roles) sizes[key] = Math.round(data.sizeLimits[key] / 1048576)
   form.value = data
 }
 async function load() {
@@ -88,8 +104,9 @@ async function save() {
   if (!form.value.allowedExtensions.length) return toast.error('请至少选择一种格式')
   saving.value = true
   try {
-    for (const key in roles) form.value.sizeLimits[key] = sizes[key] * 1048576
-    const res = await $fetch('/api/upload-policy', { method: 'PUT', body: form.value, headers: auth.authHeader })
+    const payload = JSON.parse(JSON.stringify(form.value))
+    for (const key in roles) payload.sizeLimits[key] = Math.round(Number(sizes[key]) * 1048576)
+    const res = await $fetch('/api/upload-policy', { method: 'PUT', body: payload, headers: auth.authHeader })
     populate(res.data)
     toast.success('上传策略已保存')
   } catch (e) {

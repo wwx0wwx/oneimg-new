@@ -43,6 +43,7 @@
                 :src="appSettings.appLogo"
                 alt="Logo 预览"
                 class="h-8 w-8 rounded-lg object-cover"
+                @load="logoError = false"
                 @error="logoError = true"
               />
               <span v-if="logoError" class="text-sm text-red-500">图片加载失败</span>
@@ -72,6 +73,7 @@
                   :src="appSettings.backgroundUrl"
                   alt="背景预览"
                   class="w-full h-full object-cover"
+                  @load="backgroundError = false"
                   @error="backgroundError = true"
                 />
                 <div
@@ -201,22 +203,44 @@
               预览效果（已过滤不支持的标签和属性）
             </label>
             <div class="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg border border-gray-200 dark:border-gray-700">
-              <div v-html="savedAnnouncementContent" class="prose prose-sm dark:prose-invert max-w-none"></div>
+              <div v-html="savedAnnouncementContent" class="text-sm text-gray-700 dark:text-gray-200 space-y-2 break-words [&_a]:underline [&_a]:text-primary-600 dark:[&_a]:text-primary-400"></div>
             </div>
             <p class="text-xs text-gray-400 dark:text-gray-500">仅点击保存并确认后才会发布</p>
           </div>
 
-          <div class="pt-4">
+          <div class="pt-4 flex flex-wrap items-center gap-3">
             <button type="submit" class="btn-primary" :disabled="savingAnnouncement || !settingsStore.appSettingsLoaded || (announcementSettings.enabled && !previewReady)">
               {{ savingAnnouncement ? '保存中...' : '保存公告设置' }}
             </button>
+            <span v-if="announcementSettings.enabled && !previewReady" class="text-xs text-amber-600 dark:text-amber-400">
+              请先点击「预览公告」确认内容后再保存
+            </span>
           </div>
         </form>
       </div>
 
+      <!-- 公告发布确认弹窗 -->
+      <Modal
+        :visible="showPublishConfirm"
+        title="确认发布公告"
+        confirm-text="确认发布"
+        @close="showPublishConfirm = false"
+        @confirm="confirmSaveAnnouncement"
+      >
+        <p class="text-sm text-gray-600 dark:text-gray-300">将发布当前公告设置，确认继续？</p>
+      </Modal>
+
       <!-- 账户设置 -->
       <div class="card p-6">
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">账户设置</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">账户设置</h2>
+          <div class="text-sm text-gray-600 dark:text-gray-300 flex items-center gap-2">
+            <span>当前账号：<strong class="text-gray-900 dark:text-white">{{ authStore.user?.username || '-' }}</strong></span>
+            <span class="px-2 py-0.5 text-xs rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400">
+              {{ authStore.isAdmin ? '管理员' : '普通用户' }}
+            </span>
+          </div>
+        </div>
 
         <div class="space-y-6">
           <!-- 修改用户名 -->
@@ -269,7 +293,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, watch } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useSettingsStore } from '~/stores/settings'
 import { useToastStore } from '~/stores/toast'
@@ -296,6 +320,9 @@ let originalSettings = {}
 const logoError = ref(false)
 const backgroundError = ref(false)
 const savingApp = ref(false)
+const showPublishConfirm = ref(false)
+watch(() => appSettings.appLogo, () => { logoError.value = false })
+watch(() => appSettings.backgroundUrl, () => { backgroundError.value = false })
 
 // 公告设置
 const announcementSettings = reactive({
@@ -364,10 +391,15 @@ async function saveAppSettings() {
   }
 }
 
-// 保存公告设置（只更新公告相关字段）
-async function saveAnnouncementSettings() {
+// 保存公告设置（弹出统一 Modal 确认）
+function saveAnnouncementSettings() {
   if (announcementSettings.enabled && !previewReady.value) return
-  if (!settingsStore.appSettingsLoaded || !window.confirm('将发布当前公告设置，确认继续？')) return
+  if (!settingsStore.appSettingsLoaded) return
+  showPublishConfirm.value = true
+}
+
+async function confirmSaveAnnouncement() {
+  showPublishConfirm.value = false
   savingAnnouncement.value = true
 
   try {
@@ -460,6 +492,16 @@ async function updatePassword() {
       if (response.data?.token) {
         authStore.setToken(response.data.token)
         await authStore.verify()
+        if (authStore.isAdmin) {
+          await settingsStore.fetchAppSettings()
+          appSettings.appName = settingsStore.appSettings.appName || 'OneImg'
+          appSettings.appLogo = settingsStore.appSettings.appLogo || ''
+          appSettings.backgroundUrl = settingsStore.appSettings.backgroundUrl || ''
+          appSettings.backgroundBlur = settingsStore.appSettings.backgroundBlur || 0
+          appSettings.supportContact = settingsStore.appSettings.supportContact || ''
+          appSettings.siteUrl = settingsStore.appSettings.siteUrl || ''
+          originalSettings = { ...appSettings }
+        }
       }
       passwordForm.oldPassword = ''
       passwordForm.newPassword = ''

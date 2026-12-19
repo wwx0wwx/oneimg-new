@@ -58,7 +58,8 @@ export function getRandomHeaders(imageUrl) {
     'User-Agent': userAgent,
     'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
     'Accept-Language': language,
-    'Accept-Encoding': 'gzip, deflate, br',
+    // 不主动请求压缩编码，避免远端返回 gzip/br 导致魔数嗅探失败或解压炸弹
+    'Accept-Encoding': 'identity',
     'Cache-Control': 'no-cache',
     'Pragma': 'no-cache',
     'Sec-Fetch-Dest': 'image',

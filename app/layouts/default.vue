@@ -113,8 +113,8 @@
               <span class="inline">关于</span>
             </NuxtLink>
 
-            <!-- 分隔线 -->
-            <div class="w-px h-6 bg-gray-400 dark:bg-gray-600 flex-shrink-0"></div>
+            <!-- 分隔线（仅桌面端显示） -->
+            <div class="hidden sm:block w-px h-6 bg-gray-400 dark:bg-gray-600 flex-shrink-0"></div>
 
             <!-- 登录/登出 -->
             <button
@@ -137,12 +137,24 @@
               <span class="inline">登录</span>
             </NuxtLink>
 
-            <!-- 暗黑模式切换 -->
-            <ThemeToggle class="flex-shrink-0" />
+            <!-- 暗黑模式切换（点击不收起移动端菜单） -->
+            <div class="flex-shrink-0" @click.stop>
+              <ThemeToggle />
+            </div>
           </nav>
         </div>
       </div>
     </header>
+
+    <!-- 强制改密提示条 -->
+    <div
+      v-if="authStore.user?.requirePasswordChange"
+      class="relative z-20 bg-amber-500 text-white text-sm text-center px-4 py-2"
+    >
+      当前使用初始/重置密码，请先在
+      <NuxtLink to="/settings#password" class="underline font-semibold">设置 → 修改密码</NuxtLink>
+      完成修改后再使用其他功能。
+    </div>
 
     <!-- 主内容区域 -->
     <main class="flex-1 relative z-10">
@@ -196,8 +208,8 @@ function updateFavicon(url) {
   const link = document.createElement('link')
   link.rel = 'icon'
   link.type = getFaviconType(url)
-  // 添加时间戳避免缓存
-  link.href = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now()
+  // data: URI 不可追加查询参数，否则会破坏图片数据
+  link.href = url.startsWith('data:') ? url : (url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now())
   document.head.appendChild(link)
 }
 
@@ -211,6 +223,16 @@ useHead({
   title: appName
 })
 
+// 持续拦截 SPA 内跳转，避免初始密码未改时绕过提示
+watch(
+  () => [authStore.user?.requirePasswordChange, route.path],
+  ([needsChange, path]) => {
+    if (needsChange && path !== '/settings' && path !== '/login') {
+      router.push('/settings#password')
+    }
+  }
+)
+
 // 初始化
 onMounted(async () => {
   // 先获取公共应用设置（无需登录，包含背景图片等）
@@ -221,15 +243,15 @@ onMounted(async () => {
     await authStore.verify()
   }
 
-  // 获取完整应用设置（如果已登录）
-  if (authStore.isAdmin) {
+  // 获取完整应用设置（如果已登录且已完成初始改密）
+  if (authStore.isAdmin && !authStore.user?.requirePasswordChange) {
     await settingsStore.fetchAppSettings()
   }
 
   // L16：初始密码未修改的管理/用户账户，强制引导到设置页改密
   if (authStore.user?.requirePasswordChange && route.path !== '/settings') {
     toastStore.error('当前使用初始密码，请立即修改')
-    router.push('/settings')
+    router.push('/settings#password')
   }
 })
 

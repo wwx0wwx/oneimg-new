@@ -6,28 +6,33 @@
     </div>
 
     <div v-if="loading" class="py-8 text-center text-gray-400">加载中...</div>
-        <div v-else-if="apiKeys.length === 0" class="py-8 text-center">
-          <Icon name="heroicons:key" class="w-12 h-12 mx-auto text-gray-300 mb-2" />
-          <p class="text-gray-400">暂无 API Key，点击上方按钮创建</p>
-        </div>
-        <div v-else class="space-y-3">
+    <div v-else-if="apiKeys.length === 0" class="py-8 text-center">
+      <p class="text-gray-400">暂无 API Key，点击上方按钮创建</p>
+    </div>
+    <div v-else class="space-y-3">
       <div
         v-for="key in apiKeys"
         :key="key.id"
-        class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg"
+        class="flex flex-wrap items-center justify-between gap-3 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg"
       >
         <div class="flex-1 min-w-0">
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <span class="font-medium text-gray-900 dark:text-white">{{ key.name }}</span>
             <span v-if="key.isDefault" class="px-2 py-0.5 text-xs bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 rounded">默认</span>
             <span v-if="!key.enabled" class="px-2 py-0.5 text-xs bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded">已禁用</span>
           </div>
           <div class="text-xs text-gray-400 mt-1 space-y-1">
+            <div>前缀：<code class="font-mono text-gray-600 dark:text-gray-300">{{ key.key || (key.keyPrefix ? `${key.keyPrefix}****` : '****') }}</code></div>
             <div>归属用户：{{ key.ownerUsername || '未绑定' }}</div>
             <div>创建于 {{ formatDateTime(key.createdAt) }}</div>
+            <div v-if="key.isDefault && !key.keyPrefix" class="text-amber-600 dark:text-amber-400">默认密钥仅保存哈希，首次使用请点击「重新生成」获取明文</div>
           </div>
         </div>
-        <div class="flex items-center gap-2 ml-4">
+        <div class="flex items-center flex-wrap gap-2">
+          <button @click="openRenameModal(key)" class="btn-secondary text-sm">重命名</button>
+          <button @click="toggleKeyEnabled(key)" class="btn-secondary text-sm" :disabled="togglingId === key.id">
+            {{ togglingId === key.id ? '处理中...' : (key.enabled ? '禁用' : '启用') }}
+          </button>
           <button @click="regenerateKey(key)" class="btn-secondary text-sm" title="重新生成">重新生成</button>
           <button v-if="!key.isDefault" @click="confirmDeleteKey(key)" class="btn-danger text-sm">删除</button>
         </div>
@@ -58,6 +63,16 @@
           </select>
         </div>
       </div>
+    </Modal>
+
+    <Modal
+      :visible="!!keyToRename"
+      title="重命名 API Key"
+      @close="keyToRename = null"
+      @confirm="doRenameKey"
+    >
+      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">新名称</label>
+      <input v-model="renameValue" type="text" class="input" placeholder="请输入 API Key 名称" />
     </Modal>
 
     <Modal
@@ -92,7 +107,6 @@ import { useToastStore } from '~/stores/toast'
 import { formatDateTime } from '~/utils/format'
 import { copyToClipboard } from '~/utils/clipboard'
 
-// API Key 管理面板：列表 / 创建（绑定归属用户）/ 刷新 / 删除
 const loading = ref(true)
 const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
@@ -105,6 +119,9 @@ const newKeyName = ref('')
 const newKeyOwnerUserId = ref('')
 const keyToDelete = ref(null)
 const keyToRegenerate = ref(null)
+const keyToRename = ref(null)
+const renameValue = ref('')
+const togglingId = ref('')
 const users = ref([])
 
 const apiKeys = computed(() => settingsStore.apiKeys)
@@ -114,6 +131,37 @@ async function openKeyForm() {
   newKeyOwnerUserId.value = ''
   users.value = await settingsStore.fetchUsers()
   showAddKeyModal.value = true
+}
+
+function openRenameModal(key) {
+  keyToRename.value = key
+  renameValue.value = key.name
+}
+
+async function doRenameKey() {
+  const nextName = renameValue.value.trim()
+  if (!nextName) return toastStore.error('名称不能为空')
+  const result = await settingsStore.updateApiKey(keyToRename.value.id, { name: nextName })
+  if (result.success) {
+    toastStore.success('已重命名')
+    keyToRename.value = null
+  } else {
+    toastStore.error(result.message || '更新失败')
+  }
+}
+
+async function toggleKeyEnabled(key) {
+  togglingId.value = key.id
+  try {
+    const result = await settingsStore.updateApiKey(key.id, { enabled: !key.enabled })
+    if (result.success) {
+      toastStore.success(key.enabled ? 'API Key 已禁用' : 'API Key 已启用')
+    } else {
+      toastStore.error(result.message || '操作失败')
+    }
+  } finally {
+    togglingId.value = ''
+  }
 }
 
 function copyApiKey(key) {

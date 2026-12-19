@@ -89,7 +89,7 @@
           <p class="text-center text-xs text-gray-400 dark:text-gray-500">
             账号由管理员分配 · 忘记密码请联系管理员重置
           </p>
-          <p class="text-xs text-center text-gray-500">{{ settings.appSettings.supportContact || '首次部署请查看服务器启动日志中的管理员登录信息' }}</p>
+          <p class="text-xs text-center text-gray-500">{{ settings.appSettings.supportContact || '如需账号或重置密码，请联系站点管理员；首次部署请查阅服务端启动日志' }}</p>
         </form>
       </div>
     </div>
@@ -118,10 +118,14 @@ const form = ref({
 const loading = ref(false)
 const showPassword = ref(false)
 
+function safeRedirectTarget(raw) {
+  return typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\') ? raw : '/'
+}
+
 // 如果已登录，重定向到首页
 onMounted(() => {
   if (authStore.isAuthenticated) {
-    router.push(route.query.redirect || '/')
+    router.push(safeRedirectTarget(route.query.redirect))
   }
 })
 
@@ -143,7 +147,7 @@ async function handleLogin() {
         return router.push('/settings#password')
       }
       toastStore.success('登录成功')
-      router.push(route.query.redirect || '/')
+      router.push(safeRedirectTarget(route.query.redirect))
     } else {
       toastStore.error(result.message || '用户名或密码错误')
     }

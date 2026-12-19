@@ -16,20 +16,22 @@ import { isBlacklisted } from '../../utils/ipBlacklist.js'
 const MAX_BASE64_SIZE = 12 * 1024 * 1024
 
 function parseBase64Media(base64String) {
-  let base64Data = base64String
+  if (typeof base64String !== 'string' || !base64String.trim()) {
+    throw new Error('无效的 base64 数据')
+  }
+  let base64Data = base64String.trim()
   let format = 'png'
   let mimeType = 'image/png'
 
-  const dataUriMatch = base64String.match(/^data:([a-zA-Z0-9/+.-]+);base64,(.+)$/)
+  const dataUriMatch = base64Data.match(/^data:([a-zA-Z0-9/+.-]+)(?:;[^;,]*)*;base64,([\s\S]+)$/)
   if (dataUriMatch) {
     mimeType = dataUriMatch[1].toLowerCase()
     base64Data = dataUriMatch[2]
-
     format = extensionFromMime(mimeType) || 'png'
   }
+  base64Data = base64Data.replace(/\s+/g, '')
 
-  // 先按 base64 字符长度估算解码后大小（约 3/4），超限直接拒绝，
-  // 避免"先解码最多 ~133MB 进内存、再检查"的内存尖峰
+  // 先按 base64 字符长度估算解码后大小（约 3/4），超限直接拒绝
   if (base64Data.length > Math.ceil(MAX_BASE64_SIZE / 0.75)) {
     throw new Error(`base64 媒体大小超过限制（最大 ${Math.round(MAX_BASE64_SIZE / 1024 / 1024)}MB）`)
   }

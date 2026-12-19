@@ -60,10 +60,6 @@ export default defineEventHandler(async (event) => {
       enableModeration: uploadConfig.contentSafety?.enabled === true
     })
 
-    if (concurrencyAcquired) {
-      releasePublicConcurrency(clientIP)
-    }
-
     sendUploadNotification(
       {
         id: record._id,
@@ -87,10 +83,6 @@ export default defineEventHandler(async (event) => {
       data: response
     }
   } catch (error) {
-    if (concurrencyAcquired) {
-      releasePublicConcurrency(clientIP)
-    }
-
     if (error.statusCode) {
       throw error
     }
@@ -100,5 +92,10 @@ export default defineEventHandler(async (event) => {
       statusCode: 500,
       message: '上传失败，请稍后重试'
     })
+  } finally {
+    if (concurrencyAcquired) {
+      releasePublicConcurrency(clientIP)
+      concurrencyAcquired = false
+    }
   }
 })

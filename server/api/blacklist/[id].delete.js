@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
     const result = await removeFromBlacklistById(id)
     if (!result.success) {
       throw createError({
-        statusCode: 400,
+        statusCode: 404,
         message: result.error
       })
     }

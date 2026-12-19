@@ -1,24 +1,27 @@
 import net from 'net'
 import { requireAdmin } from '../../utils/auth.js'
-import { addToBlacklist } from '../../utils/ipBlacklist.js'
+import { addToBlacklist, normalizeBlacklistIp } from '../../utils/ipBlacklist.js'
 
 export default defineEventHandler(async (event) => {
   try {
     await requireAdmin(event)
 
     const body = await readBody(event)
-    const { ip, reason } = body
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({ statusCode: 400, message: '请求体格式错误' })
+    }
+    const rawIp = typeof body.ip === 'string' ? body.ip.trim() : ''
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : ''
 
-    if (!ip) {
+    if (!rawIp) {
       throw createError({
         statusCode: 400,
         message: '请输入 IP 地址'
       })
     }
 
-    // 用标准库校验（旧正则拒绝 ::1、::ffff:1.2.3.4 等常见 IPv6 写法，
-    // 与自动拉黑入库的原样形态不一致，导致手动黑名单永远打不中）
-    if (!net.isIP(String(ip))) {
+    const ip = normalizeBlacklistIp(rawIp)
+    if (!net.isIP(ip)) {
       throw createError({
         statusCode: 400,
         message: 'IP 地址格式不正确'
