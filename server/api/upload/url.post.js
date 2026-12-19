@@ -1,3 +1,4 @@
+import { readUploadJson } from '../../utils/media.js'
 import db from '../../utils/db.js'
 import { hashApiKey } from '../../utils/apiKeyHash.js'
 import { getClientIP } from '../../utils/mediaService.js'
@@ -15,7 +16,7 @@ export default defineEventHandler(async (event) => {
     let apiKeyId = null
 
     if (apiKey) {
-    const keyDoc = await db.apikeys.findOne({ key: hashApiKey(apiKey), enabled: true })
+      const keyDoc = await db.apikeys.findOne({ key: hashApiKey(apiKey), enabled: true })
       if (!keyDoc) {
         throw createError({ statusCode: 401, message: 'API Key 无效或已禁用' })
       }
@@ -48,7 +49,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 403, message: '您的 IP 已被禁止上传' })
     }
 
-    const body = await readBody(event)
+    const body = await readUploadJson(event)
     const { url, returnBase64 = false } = body
 
     if (!url) {
@@ -67,7 +68,6 @@ export default defineEventHandler(async (event) => {
 
     // 统一读取 uploadPolicy（新单一事实源）
     const uploadConfig = processingToFlat(policy.processing)
-    const mediaConfig = policy
     const moderationEnabled = policy.contentSafety?.enabled === true
 
     const results = []
@@ -87,7 +87,7 @@ export default defineEventHandler(async (event) => {
           ownerRole: owner?.role || USER_ROLES.USER,
           uploadedByType,
           // 管理员 URL 导入不再硬编码 public，与 multipart 上传一致走默认可见性
-          visibility: mediaConfig.defaultUserVisibility || 'private',
+          visibility: body.visibility === 'public' ? 'public' : 'private',
           uploadConfig,
           enableModeration: moderationEnabled,
           returnBase64,

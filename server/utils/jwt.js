@@ -25,7 +25,7 @@ export async function getJwtSecret() {
 // 生成 Token
 // - 有效期从 30 天缩短为 7 天
 // - 携带 tokenVersion（tv）：修改密码/用户名、管理员重置密码会递增该版本，
-//   旧 token 立即失效（登出、改密后无法继续使用已泄露的旧 token）
+//   旧 token 立即失效（普通登出只清除当前浏览器会话）
 export async function generateToken(payload) {
   const secret = await getJwtSecret()
 

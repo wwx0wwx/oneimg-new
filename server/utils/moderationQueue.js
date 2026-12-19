@@ -2,7 +2,7 @@ import db from './db.js'
 import { moderateImage } from './moderation.js'
 import { v4 as uuidv4 } from 'uuid'
 import { addToBlacklist } from './ipBlacklist.js'
-import { sendNsfwNotification } from './notification/index.js'
+import { sendNsfwNotification } from '../notification/index.js'
 
 /**
  * 内容审核任务队列处理器
@@ -56,32 +56,16 @@ export async function createModerationTask(imageId, imageUuid, filename) {
  * 获取下一个待处理的任务
  */
 async function getNextPendingTask() {
-  // 排序/限量下推存储层（此前全表拉取内存排序，createdAt 已有索引）
-  const tasks = await db.moderationTasks.findPage(
-    { status: { $in: ['pending', 'failed'] } },
-    { sort: { createdAt: 1 }, limit: 50 }
+  // 先移除重试耗尽的候选，再选取下一项，避免整页终态任务导致停转。
+  await db.moderationTasks.update(
+    { status: 'failed', retryCount: { $gte: MAX_RETRY_COUNT } },
+    { $set: { status: 'error', error: '超过最大重试次数', updatedAt: new Date().toISOString() } },
+    { multi: true }
   )
-
-  // 对于 failed 状态的任务，检查重试次数
-  for (const task of tasks) {
-    if (task.status === 'failed' && task.retryCount >= MAX_RETRY_COUNT) {
-      // 超过最大重试次数，标记为 error
-      await db.moderationTasks.update(
-        { _id: task._id },
-        {
-          $set: {
-            status: 'error',
-            error: '超过最大重试次数',
-            updatedAt: new Date().toISOString()
-          }
-        }
-      )
-      continue
-    }
-    return task
-  }
-
-  return null
+  const tasks = await db.moderationTasks.findPage(
+    { status: { $in: ['pending', 'failed'] } }, { sort: { createdAt: 1 }, limit: 1 }
+  )
+  return tasks[0] || null
 }
 
 /**
@@ -108,12 +92,14 @@ async function processTask(task) {
     const contentSafetyConfig = policy.contentSafety
 
     if (!contentSafetyConfig?.enabled) {
-      // 内容安全未启用，跳过
+      // 不自动公开已进入队列的图片，交给管理员重审。
+      await db.images.update({ _id: task.imageId, moderationStatus: 'pending' },
+        { $set: { moderationStatus: 'failed', moderationChecked: false, updatedAt: new Date().toISOString() } })
       await db.moderationTasks.update(
         { _id: task._id },
         {
           $set: {
-            status: 'completed',
+            status: 'error',
             result: { skipped: true, reason: '内容安全检测未启用' },
             updatedAt: new Date().toISOString()
           }
@@ -233,6 +219,8 @@ async function processTask(task) {
     }
   } catch (error) {
     // 处理异常
+    await db.images.update({ _id: task.imageId, moderationStatus: 'pending' },
+      { $set: { moderationStatus: 'failed', updatedAt: new Date().toISOString() } })
     const newRetryCount = (task.retryCount || 0) + 1
     await db.moderationTasks.update(
       { _id: task._id },
@@ -323,7 +311,7 @@ export function startProcessor() {
     { $set: { status: 'pending', updatedAt: new Date().toISOString() } },
     { multi: true }
   ).then(n => {
-    if (n > 0) console.log(`[ModerationQueue] 已恢复 ${n} 个中断的 processing 任务`)
+    if (n.numAffected > 0) console.log(`[ModerationQueue] 已恢复 ${n.numAffected} 个中断的 processing 任务`)
   }).catch(() => {})
 
   // 立即执行一次
@@ -376,11 +364,10 @@ export async function retryFailedTasks() {
   // 仅重置 failed（可重试）；error 为不可重试终态（如超最大次数），
   // 历史上被一并复活导致无限重试
   const result = await db.moderationTasks.update(
-    { status: 'failed' },
+    { status: 'failed', retryCount: { $lt: MAX_RETRY_COUNT } },
     {
       $set: {
         status: 'pending',
-        retryCount: 0,
         error: null,
         updatedAt: new Date().toISOString()
       }
@@ -388,12 +375,12 @@ export async function retryFailedTasks() {
     { multi: true }
   )
 
-  console.log(`[ModerationQueue] 重置 ${result} 个失败任务`)
+  console.log(`[ModerationQueue] 重置 ${result.numAffected} 个失败任务`)
 
   // 确保处理器正在运行
   startProcessor()
 
-  return { success: true, count: result }
+  return { success: true, count: result.numAffected }
 }
 
 export default {

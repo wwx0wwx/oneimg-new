@@ -92,6 +92,19 @@ export async function initDatabase() {
     // 统一上传策略：由历史三配置键幂等合并生成（旧键保留用于回滚）
     await migrateToUploadPolicy()
   await migrateApiKeysToHash(db)
+    // 兼容旧版将任务标成 completed 却把媒体留在 pending 的情况。
+    const waiting = await db.images.find({ moderationStatus: 'pending' })
+    if (waiting.length) {
+      const active = await db.moderationTasks.find({ status: { $in: ['pending', 'processing', 'failed'] } })
+      const ids = new Set(active.map(task => task.imageId))
+      const stranded = waiting.filter(m => !ids.has(m._id)).map(m => m._id)
+      if (stranded.length) await db.images.update(
+        { _id: { $in: stranded }, moderationStatus: 'pending' },
+        { $set: { moderationStatus: 'failed', moderationChecked: false, updatedAt: new Date().toISOString() } },
+        { multi: true }
+      )
+    }
+
     console.log('[Database] 数据库初始化完成')
   } catch (error) {
     console.error('[Database] 数据库初始化失败:', error)

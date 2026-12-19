@@ -1,35 +1,7 @@
 import db from '../../utils/db.js'
 import { DEFAULT_APP_SETTINGS } from '../../utils/appSettingsDefaults.js'
 import { requireAdmin } from '../../utils/auth.js'
-import sanitizeHtml from 'sanitize-html'
-
-// 公告 HTML 净化：基于 sanitize-html 白名单。
-// 旧实现为手写正则，未加引号的属性（如 href=javascript:alert(1)）可绕过协议检查，
-// 已实测可存活 javascript: URL，构成存储型 XSS 向量，故整体替换。
-function sanitizeAnnouncementHtml(html = '') {
-  return sanitizeHtml(String(html || ''), {
-    allowedTags: ['p', 'strong', 'b', 'em', 'i', 'u', 's', 'a', 'span', 'br'],
-    allowedAttributes: {
-      a: ['href', 'target', 'rel'],
-      span: ['style'],
-      p: ['style']
-    },
-    allowedSchemes: ['http', 'https'],
-    allowedSchemesAppliedToAttributes: ['href'],
-    allowedStyles: {
-      '*': {
-        color: [/.*/],
-        'background-color': [/.*/],
-        'font-size': [/.*/],
-        'font-weight': [/.*/],
-        'text-align': [/.*/]
-      }
-    },
-    transformTags: {
-      a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer', target: '_blank' })
-    }
-  })
-}
+import { sanitizeAnnouncementHtml } from '../../utils/announcement.js'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -40,6 +12,8 @@ export default defineEventHandler(async (event) => {
 
     const body = await readBody(event)
     const updatedValue = { ...currentValue }
+
+    if (body.supportContact !== undefined) updatedValue.supportContact = String(body.supportContact).trim().slice(0, 200)
 
     if (body.appName !== undefined) {
       updatedValue.appName = String(body.appName || 'OneImg').trim() || 'OneImg'
@@ -63,6 +37,10 @@ export default defineEventHandler(async (event) => {
     if (body.siteUrl !== undefined) {
       let siteUrlValue = String(body.siteUrl || '').trim()
       if (siteUrlValue) {
+        try {
+          const url = new URL(siteUrlValue)
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw Error()
+        } catch { throw createError({ statusCode: 400, message: '请填写有效的 HTTP 或 HTTPS 站点地址' }) }
         siteUrlValue = siteUrlValue.replace(/\/+$/, '')
       }
       updatedValue.siteUrl = siteUrlValue
@@ -94,21 +72,16 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    await db.settings.update(
-      { key: 'appSettings' },
-      {
-        $set: {
-          value: updatedValue,
-          updatedAt: new Date().toISOString()
-        }
-      },
-      { upsert: true }
-    )
+    const keys = Object.keys(updatedValue).filter(key => Object.hasOwn(body, key))
+    const patch = Object.fromEntries(keys.map(key => ['value.' + key, updatedValue[key]]))
+    await db.settings.update({ key: 'appSettings' },
+      { $set: { ...patch, updatedAt: new Date().toISOString() } }, { upsert: true })
+    const saved = await db.settings.findOne({ key: 'appSettings' })
 
     return {
       success: true,
       message: '设置已保存',
-      data: updatedValue
+      data: saved.value
     }
   } catch (error) {
     if (error.statusCode) {

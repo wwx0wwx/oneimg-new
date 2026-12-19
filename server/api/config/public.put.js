@@ -1,6 +1,6 @@
 import { requireAdmin } from '../../utils/auth.js'
 import { validateProviderConfig, getDefaultContentSafetyConfig } from '../../utils/moderation.js'
-import { getUploadPolicy, saveUploadPolicy } from '../../utils/uploadPolicy.js'
+import { getUploadPolicy, saveUploadPolicy, mergeProcessing } from '../../utils/uploadPolicy.js'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -30,27 +30,27 @@ export default defineEventHandler(async (event) => {
       }
 
       // 部分提交时与现有配置合并，避免其余厂商配置被静默丢弃
+      const providers = { ...policy.contentSafety.providers }
+      for (const [key, fields] of Object.entries(body.contentSafety.providers || {})) {
+        providers[key] = { ...providers[key], ...fields }
+      }
       contentSafety = {
         ...getDefaultContentSafetyConfig(),
         ...policy.contentSafety,
         ...body.contentSafety,
-        autoBlacklistIp: body.contentSafety.autoBlacklistIp === true,
-        providers: stripProviderKeys({ ...(policy.contentSafety?.providers || {}), ...body.contentSafety.providers })
+        autoBlacklistIp: body.contentSafety.autoBlacklistIp ?? policy.contentSafety.autoBlacklistIp,
+        providers: stripProviderKeys(providers)
       }
     }
 
     const next = {
       ...policy,
-      processing: {
-        enableCompression: body.enableCompression === true,
-        quality: Number(body.compressionQuality) > 0 ? Number(body.compressionQuality) : policy.processing.quality,
-        convertTo: (body.convertToPng === true) ? 'png' : (body.convertToWebp === true ? 'webp' : 'none')
-      },
+      processing: mergeProcessing(policy.processing, body),
       limits: {
         ...policy.limits,
         anonymousPerMin: Number(body.rateLimit) > 0 ? Math.round(Number(body.rateLimit)) : policy.limits.anonymousPerMin
       },
-      allowConcurrent: body.allowConcurrent === true,
+      allowConcurrent: body.allowConcurrent ?? policy.allowConcurrent,
       contentSafety
     }
 

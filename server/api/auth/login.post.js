@@ -1,7 +1,7 @@
 import db from '../../utils/db.js'
 import { getClientIP } from '../../utils/mediaService.js'
 import bcrypt from 'bcryptjs'
-import { sendLoginNotification } from '../../utils/notification/index.js'
+import { sendLoginNotification } from '../../notification/index.js'
 import { checkRateLimit } from '../../utils/rateLimit.js'
 import { getUploadPolicy } from '../../utils/uploadPolicy.js'
 
@@ -81,7 +81,7 @@ export default defineEventHandler(async (event) => {
 
     // 发送登录通知（异步，不阻塞响应）
     const userAgent = getHeader(event, 'user-agent') || 'unknown'
-    sendLoginNotification(user.username, clientIP, userAgent).catch(err => {
+    if (user.role === 'admin') sendLoginNotification(user.username, clientIP, userAgent).catch(err => {
       console.error('[Login] 发送登录通知失败:', err)
     })
 

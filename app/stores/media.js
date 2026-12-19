@@ -1,3 +1,4 @@
+import { notifyMediaChanges } from '../composables/useMediaChanges'
 import { defineStore } from 'pinia'
 import { useAuthStore } from './auth'
 
@@ -39,6 +40,7 @@ export const useMediaStore = defineStore('media', {
 
       try {
         const authStore = useAuthStore()
+        const account = authStore.token
         const response = await $fetch('/api/images', {
           params: {
             page: this.pagination.page,
@@ -47,6 +49,7 @@ export const useMediaStore = defineStore('media', {
           headers: authStore.authHeader
         })
 
+        if (account !== authStore.token) { this.pendingReset = true; return }
         if (response.success) {
           const items = response.data.media || []
           if (reset) {
@@ -100,9 +103,8 @@ export const useMediaStore = defineStore('media', {
         })
 
         if (response.success) {
-          this.mediaItems = this.mediaItems.filter(item => item.id !== id)
-          this.selectedIds = this.selectedIds.filter(selectedId => selectedId !== id)
-          this.pagination.total = Math.max(0, this.pagination.total - 1)
+          notifyMediaChanges()
+          await this.fetchMedia(true)
           return { success: true }
         }
 
@@ -124,10 +126,8 @@ export const useMediaStore = defineStore('media', {
         })
 
         if (response.success) {
-          const deletedIds = new Set(this.selectedIds)
-          this.mediaItems = this.mediaItems.filter(item => !deletedIds.has(item.id))
-          this.pagination.total = Math.max(0, this.pagination.total - (response.data.deletedCount || 0))
-          this.selectedIds = []
+          notifyMediaChanges()
+          await this.fetchMedia(true)
           return {
             success: true,
             message: response.message,

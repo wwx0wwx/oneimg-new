@@ -15,7 +15,7 @@
             <div>
               <h3 class="font-medium text-gray-900 dark:text-white">回收站</h3>
               <p class="text-sm text-gray-500 dark:text-gray-400">
-                删除的媒体会进入回收站，但仍占用存储空间，清空后可释放空间
+                删除后保留 30 天，到期后自动清理。恢复不会解除审核限制。
               </p>
               <p class="text-sm text-orange-600 dark:text-orange-400 mt-1">
                 <span class="mr-6">总量：{{ stats.deletedImagesCount }}</span>
@@ -24,7 +24,7 @@
             </div>
             <div class="flex items-center gap-4">
               <button
-                @click="showHardDeleteModal = true"
+                @click="prepareCleanup('trash')"
                 class="btn-danger"
                 :disabled="stats.deletedImagesCount === 0"
               >
@@ -33,6 +33,17 @@
             </div>
           </div>
 
+          <details v-for="group in ['trash', 'failed']" :key="group">
+            <summary class="cursor-pointer">{{ group === 'trash' ? '查看和恢复已删除文件' : '待人工处理的审核任务' }}（{{ audit[group].length }}）</summary>
+            <ul class="max-h-72 overflow-y-auto">
+              <li v-for="row in audit[group]" :key="row.id" class="flex justify-between py-2 gap-3">
+                <span class="break-all">{{ row.name }} {{ formatFileSize(row.size) }}
+                  <small v-if="row.deletedAt">到期 {{ expiry(row.deletedAt) }}</small>
+                </span>
+                <button class="btn-secondary shrink-0" @click="recover(row, group)">{{ group === 'trash' ? '恢复' : '重新送审' }}</button>
+              </li>
+            </ul>
+          </details>
           <div class="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg">
             <div class="flex items-center justify-between mb-3">
               <h3 class="font-medium text-gray-900 dark:text-white">存储统计</h3>
@@ -108,7 +119,7 @@
               </div>
             </div>
             <button
-              @click="showClearNsfwModal = true"
+              @click="prepareCleanup('nsfw')"
               class="btn-danger ml-4"
               :disabled="stats.nsfwImagesCount === 0"
             >
@@ -124,7 +135,7 @@
           <div class="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
             <h3 class="font-medium text-gray-900 dark:text-white">违规媒体列表</h3>
             <button
-              @click="fetchNsfwMedia"
+              @click="fetchNsfwMedia(nsfwPagination.page)"
               class="text-sm text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
               :disabled="loadingNsfwMedia"
             >
@@ -220,7 +231,7 @@
       confirm-text="确认清空"
       confirm-type="danger"
       @close="showHardDeleteModal = false"
-      @confirm="hardDeleteImages"
+      @confirm="purge('trash')"
     >
       <div class="space-y-3">
         <p class="text-gray-600 dark:text-gray-400">
@@ -228,7 +239,7 @@
         </p>
         <div class="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
           <p class="text-sm text-red-600 dark:text-red-400">
-            <strong>警告：</strong>此操作将永久删除回收站中的 {{ stats.deletedImagesCount }} 个媒体项（{{ formatFileSize(stats.deletedSize) }}），无法恢复！
+            <strong>警告：</strong>此操作将永久删除回收站中的 {{ snapshot.items.length }} 个媒体项（{{ snapshotSize }}），无法恢复！
           </p>
         </div>
       </div>
@@ -310,7 +321,7 @@
       confirm-text="确认清空"
       confirm-type="danger"
       @close="showClearNsfwModal = false"
-      @confirm="clearNsfwMedia"
+      @confirm="purge('nsfw')"
     >
       <div class="space-y-3">
         <p class="text-gray-600 dark:text-gray-400">
@@ -318,7 +329,7 @@
         </p>
         <div class="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
           <p class="text-sm text-red-600 dark:text-red-400">
-            <strong>警告：</strong>此操作将永久删除 {{ stats.nsfwImagesCount }} 个违规媒体项，无法恢复！
+            <strong>警告：</strong>此操作将永久删除 {{ snapshot.items.length }} 个违规媒体项，无法恢复！
           </p>
         </div>
       </div>
@@ -327,9 +338,10 @@
 </template>
 
 <script setup>
+import { notifyMediaChanges } from '~/composables/useMediaChanges'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useAuthStore } from '~/stores/auth'
-import { useSettingsStore } from '~/stores/settings'
+
 import { useToastStore } from '~/stores/toast'
 import { formatFileSize, formatDateTime } from '~/utils/format'
 
@@ -339,7 +351,7 @@ definePageMeta({
 })
 
 const authStore = useAuthStore()
-const settingsStore = useSettingsStore()
+
 const toastStore = useToastStore()
 
 const showHardDeleteModal = ref(false)
@@ -378,20 +390,43 @@ const stats = reactive({
 })
 
 
-async function hardDeleteImages() {
+const audit = reactive({ trash: [], failed: [] })
+const snapshot = ref({ items: [] })
+const snapshotSize = computed(() => formatFileSize(snapshot.value.items.reduce((n, m) => n + m.size, 0)))
+const expiry = date => formatDateTime(new Date(Date.parse(date) + 30 * 86400000).toISOString())
+const cleanupList = kind => $fetch('/api/settings/cleanup', { params: { kind }, headers: authStore.authHeader })
+async function prepareCleanup(kind) {
   try {
-    const result = await settingsStore.hardDeleteImages()
-    if (result.success) {
-      toastStore.success(`已清空回收站，删除了 ${result.count} 个媒体项`)
-      await fetchStats(true)
-      await fetchNsfwMedia()
-    } else {
-      toastStore.error(result.message || '删除失败')
-    }
-  } catch (error) {
-    toastStore.error('删除失败')
-  } finally {
+    const result = await cleanupList(kind)
+    if (!result.items.length) return toastStore.error('清单为空，请刷新')
+    snapshot.value = result
+    if (kind === 'trash') showHardDeleteModal.value = true
+    else showClearNsfwModal.value = true
+  } catch { toastStore.error('无法取得清单') }
+}
+async function recover(row, group) {
+  try {
+    await $fetch('/api/settings/recover', {
+      method: 'POST', headers: authStore.authHeader, body: { id: row.id, action: group === 'trash' ? 'restore' : 'retry' }
+    })
+    toastStore.success(group === 'trash' ? '已恢复' : '已加入审核队列')
+    await fetchStats(true)
+  } catch (e) { toastStore.error(e.data?.message || '操作失败') }
+}
+async function purge(kind) {
+  try {
+    const result = await $fetch(kind === 'trash' ? '/api/settings/hard-delete' : '/api/images/nsfw-clear', {
+      method: 'POST', headers: authStore.authHeader, body: { revision: snapshot.value.revision }
+    })
+    notifyMediaChanges()
+    if (result.data.errors.length) toastStore.error(result.message + '，请核对剩余项目')
+    else toastStore.success(result.message)
+  } catch (e) { toastStore.error(e.data?.message || '清空失败') }
+  finally {
     showHardDeleteModal.value = false
+    showClearNsfwModal.value = false
+    await fetchStats(true)
+    await fetchNsfwMedia()
   }
 }
 
@@ -405,6 +440,11 @@ async function fetchStats(refresh = false) {
 
     if (response.success && response.data) {
       Object.assign(stats, response.data)
+      const result = await cleanupList('trash')
+      audit.trash = result.items
+      audit.failed = result.failed
+      statsError.value = null
+      return true
     }
   } catch (error) {
     statsError.value = '统计加载失败，请刷新重试'
@@ -415,8 +455,7 @@ async function fetchStats(refresh = false) {
 }
 
 async function refreshStats() {
-  await fetchStats(true)
-  toastStore.success('统计数据已刷新')
+  if (await fetchStats(true)) toastStore.success('统计数据已刷新')
 }
 
 async function fetchNsfwMedia(page = 1) {
@@ -480,28 +519,6 @@ async function unmarkNsfwMedia() {
     toastStore.error('取消违规标记失败')
   } finally {
     unmarkingNsfw.value = false
-  }
-}
-
-async function clearNsfwMedia() {
-  try {
-    const response = await $fetch('/api/images/nsfw-clear', {
-      method: 'POST',
-      headers: authStore.authHeader
-    })
-
-    if (response.success) {
-      toastStore.success(response.message || `已清空 ${response.data?.deletedCount || 0} 个违规媒体项`)
-      await fetchNsfwMedia()
-      await fetchStats(true)
-    } else {
-      toastStore.error(response.message || '清空失败')
-    }
-  } catch (error) {
-    console.error('清空违规媒体失败:', error)
-    toastStore.error('清空违规媒体失败')
-  } finally {
-    showClearNsfwModal.value = false
   }
 }
 

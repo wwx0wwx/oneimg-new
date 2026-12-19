@@ -1,8 +1,9 @@
+import { extensionFromMime } from '../../../shared/mediaFormats.js'
 import db from '../../utils/db.js'
 import { hashApiKey } from '../../utils/apiKeyHash.js'
 import { getClientIP } from '../../utils/mediaService.js'
-import { parseFormData } from '../../utils/media.js'
-import { sendUploadNotification } from '../../utils/notification/index.js'
+import { parseFormData, readUploadJson } from '../../utils/media.js'
+import { sendUploadNotification } from '../../notification/index.js'
 import { getUploadPolicy, processingToFlat } from '../../utils/uploadPolicy.js'
 import { getMaxFileSizeForRole, validateMediaByConfig, createMediaRecord } from '../../utils/mediaService.js'
 import { USER_ROLES, requireAuthUser, resolveUploadRole } from '../../utils/auth.js'
@@ -24,19 +25,7 @@ function parseBase64Media(base64String) {
     mimeType = dataUriMatch[1].toLowerCase()
     base64Data = dataUriMatch[2]
 
-    const mimeToExt = {
-      'image/jpeg': 'jpg',
-      'image/jpg': 'jpg',
-      'image/png': 'png',
-      'image/gif': 'gif',
-      'image/webp': 'webp',
-      'image/avif': 'avif',
-      'image/svg+xml': 'svg',
-      'video/mp4': 'mp4',
-      'video/webm': 'webm',
-      'video/quicktime': 'mov'
-    }
-    format = mimeToExt[mimeType] || 'png'
+    format = extensionFromMime(mimeType) || 'png'
   }
 
   // 先按 base64 字符长度估算解码后大小（约 3/4），超限直接拒绝，
@@ -132,10 +121,12 @@ export default defineEventHandler(async (event) => {
     const moderationEnabled = policy.contentSafety?.enabled === true
 
     let file = null
+    let visibility = 'private'
     const contentType = getHeader(event, 'content-type') || ''
 
     if (contentType.includes('application/json')) {
-      const body = await readBody(event)
+      const body = await readUploadJson(event, Math.min(16 * 1024 * 1024, Math.ceil(getMaxFileSizeForRole(policy, role) * 4 / 3) + 65536))
+      if (body.visibility === 'public') visibility = 'public'
       if (body.base64) {
         try {
           const parsed = parseBase64Media(body.base64)
@@ -153,7 +144,8 @@ export default defineEventHandler(async (event) => {
         }
       }
     } else {
-      const formResult = await parseFormData(event)
+      const formResult = await parseFormData(event, getMaxFileSizeForRole(policy, role))
+      if (formResult.visibility === 'public') visibility = 'public'
       file = formResult.file
     }
 
@@ -176,7 +168,7 @@ export default defineEventHandler(async (event) => {
       file,
       owner: { id: ownerUser._id, name: ownerUser.username, role },
       uploadedByType,
-      visibility: mediaConfig.defaultUserVisibility || 'private',
+      visibility,
       uploadConfig,
       enableModeration: moderationEnabled,
       apiKeyId

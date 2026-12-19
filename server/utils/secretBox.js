@@ -10,16 +10,14 @@ import db from './db.js'
 const CIPHER = 'aes-256-gcm'
 const MARKER = 'enc:v1:'
 
+let cachedKey
 async function getMasterKey() {
-  const envKey = process.env.ONEIMG_SECRET_KEY
-  if (envKey && envKey.trim()) {
-    return crypto.scryptSync(envKey.trim(), 'oneimg-secret-box', 32)
-  }
-  const setting = await db.settings.findOne({ key: 'jwtSecret' })
-  if (!setting?.value) {
-    throw new Error('缺少可用的主密钥源（ONEIMG_SECRET_KEY 或 jwtSecret）')
-  }
-  return crypto.scryptSync(setting.value, 'oneimg-secret-box', 32)
+  if (cachedKey) return cachedKey
+  const source = process.env.ONEIMG_SECRET_KEY?.trim() ||
+    (await db.settings.findOne({ key: 'jwtSecret' }))?.value || process.env.JWT_SECRET?.trim()
+  if (!source) throw Error('缺少可用的主密钥源')
+  cachedKey = crypto.scryptSync(source, 'oneimg-secret-box', 32)
+  return cachedKey
 }
 
 export async function encryptSecret(plain = '') {
@@ -45,8 +43,7 @@ export async function decryptSecret(stored = '') {
     decipher.setAuthTag(Buffer.from(tagB64, 'base64'))
     return Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]).toString('utf8')
   } catch {
-    // 解密失败（如主密钥变更）按空处理，避免崩溃
-    return ''
+    throw Error('无法读取已有通知配置，请核对外置密钥')
   }
 }
 

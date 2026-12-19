@@ -2,7 +2,7 @@
   <div class="card p-6">
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-lg font-semibold text-gray-900 dark:text-white">API Key 管理</h2>
-      <button @click="showAddKeyModal = true" class="btn-primary text-sm">添加 API Key</button>
+      <button @click="openKeyForm" class="btn-primary text-sm">添加 API Key</button>
     </div>
 
     <div v-if="loading" class="py-8 text-center text-gray-400">加载中...</div>
@@ -22,28 +22,23 @@
             <span v-if="key.isDefault" class="px-2 py-0.5 text-xs bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 rounded">默认</span>
             <span v-if="!key.enabled" class="px-2 py-0.5 text-xs bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded">已禁用</span>
           </div>
-          <div class="flex items-center gap-2 mt-1">
-            <code class="text-sm text-gray-500 dark:text-gray-400 font-mono truncate">{{ showKeyId === key.id ? key.key : maskKey(key.key) }}</code>
-            <button @click="toggleShowKey(key.id)" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
-              <Icon v-if="showKeyId === key.id" name="heroicons:eye-slash" class="w-4 h-4" />
-              <Icon v-else name="heroicons:eye" class="w-4 h-4" />
-            </button>
-            <button @click="copyApiKey(key.key)" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" title="复制">
-              <Icon name="heroicons:clipboard-document" class="w-4 h-4" />
-            </button>
-          </div>
           <div class="text-xs text-gray-400 mt-1 space-y-1">
             <div>归属用户：{{ key.ownerUsername || '未绑定' }}</div>
             <div>创建于 {{ formatDateTime(key.createdAt) }}</div>
           </div>
         </div>
         <div class="flex items-center gap-2 ml-4">
-          <button @click="regenerateKey(key)" class="btn-secondary text-sm" title="重新生成">刷新</button>
+          <button @click="regenerateKey(key)" class="btn-secondary text-sm" title="重新生成">重新生成</button>
           <button v-if="!key.isDefault" @click="confirmDeleteKey(key)" class="btn-danger text-sm">删除</button>
         </div>
       </div>
     </div>
 
+    <Modal :visible="!!revealed" title="仅显示这一次，请立即保存" confirm-text="已保存"
+      :show-cancel="false" @close="revealed = ''" @confirm="revealed = ''">
+      <input class="input" readonly :value="revealed" aria-label="新 API Key" />
+      <button class="btn-secondary mt-3" @click="copyApiKey(revealed)">复制新密钥</button>
+    </Modal>
     <Modal
       :visible="showAddKeyModal"
       title="添加 API Key"
@@ -78,14 +73,14 @@
 
     <Modal
       :visible="showRegenerateKeyModal"
-      title="确认刷新"
-      confirm-text="刷新"
+      title="确认重新生成"
+      confirm-text="重新生成"
       confirm-type="danger"
       @close="showRegenerateKeyModal = false"
       @confirm="doRegenerateKey"
     >
-      <p class="text-gray-600 dark:text-gray-400">确定要刷新 "{{ keyToRegenerate?.name }}" 吗？</p>
-      <p class="text-red-500 dark:text-red-400 mt-2 font-medium">刷新后原来的 Key 将立即失效</p>
+      <p class="text-gray-600 dark:text-gray-400">确定要重新生成 "{{ keyToRegenerate?.name }}" 吗？</p>
+      <p class="text-red-500 dark:text-red-400 mt-2 font-medium">重新生成后原来的 Key 将立即失效</p>
     </Modal>
   </div>
 </template>
@@ -102,7 +97,7 @@ const loading = ref(true)
 const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
 
-const showKeyId = ref(null)
+const revealed = ref('')
 const showAddKeyModal = ref(false)
 const showDeleteKeyModal = ref(false)
 const showRegenerateKeyModal = ref(false)
@@ -115,13 +110,10 @@ const users = ref([])
 const apiKeys = computed(() => settingsStore.apiKeys)
 const bindableUsers = computed(() => users.value.filter(user => user.status === 'active'))
 
-function maskKey(key) {
-  if (!key || key.length < 8) return key
-  return key.slice(0, 4) + '****' + key.slice(-4)
-}
-
-function toggleShowKey(id) {
-  showKeyId.value = showKeyId.value === id ? null : id
+async function openKeyForm() {
+  newKeyOwnerUserId.value = ''
+  users.value = await settingsStore.fetchUsers()
+  showAddKeyModal.value = true
 }
 
 function copyApiKey(key) {
@@ -147,7 +139,7 @@ async function addApiKey() {
     ownerUserId: newKeyOwnerUserId.value
   })
   if (result.success) {
-    toastStore.success('API Key 已创建')
+    revealed.value = result.data.key
     showAddKeyModal.value = false
     newKeyName.value = ''
     newKeyOwnerUserId.value = ''
@@ -166,7 +158,7 @@ async function doRegenerateKey() {
 
   const result = await settingsStore.updateApiKey(keyToRegenerate.value.id, { regenerate: true })
   if (result.success) {
-    toastStore.success('API Key 已更新，旧 Key 已失效')
+    revealed.value = result.data.key
   } else {
     toastStore.error(result.message || '更新失败')
   }
@@ -195,14 +187,6 @@ async function deleteApiKey() {
 }
 
 onMounted(async () => {
-  try {
-    await settingsStore.fetchApiKeys()
-    users.value = await settingsStore.fetchUsers()
-    if (!newKeyOwnerUserId.value) {
-      newKeyOwnerUserId.value = bindableUsers.value[0]?.id || ''
-    }
-  } finally {
-    loading.value = false
-  }
+  try { await settingsStore.fetchApiKeys() } finally { loading.value = false }
 })
 </script>

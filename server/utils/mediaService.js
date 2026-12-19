@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid'
 import sharp from 'sharp'
-import db from './db.js'
+import db, { mediaGeneration } from './db.js'
+import { createHash } from 'node:crypto'
 import {
   UPLOADED_BY_TYPES,
   getExtension,
@@ -8,7 +9,7 @@ import {
   getMediaTypeByExtension,
   getMimeTypeByExtension,
   sanitizeOriginalName,
-  saveUploadedFile,
+  saveUploadedFile, probeVideo,
   getImageMetadata,
   processImageWithConfig,
   toMediaRecord,
@@ -71,6 +72,7 @@ export function buildMediaResponse(record, siteUrl = '') {
     apiKeyId: media.apiKeyId || null,
     uploadedAt: media.uploadedAt,
     url,
+    viewUrl: siteUrl + '/view/' + media.uuid,
     fullUrl: buildMediaLink({ ...media, url }, siteUrl),
     coverUrl,
     poster,
@@ -115,8 +117,16 @@ export async function sniffMediaFormat(buffer, mediaType) {
     try {
       // 注意 metadata() 返回 Promise，必须 await（否则嗅探结果恒为空导致全部误拒）
       const meta = await sharp(buffer, { animated: true }).metadata()
+      if (meta.format === 'heif' && meta.compression === 'av1') return 'avif'
       if (meta?.format) return normalizeExtension(meta.format)
     } catch {
+      if (buffer.length >= 54 && buffer.toString('ascii', 0, 2) === 'BM' &&
+          buffer.readUInt32LE(2) <= buffer.length && buffer.readUInt32LE(10) < buffer.length &&
+          buffer.readUInt32LE(14) >= 40 && buffer.readInt32LE(18) > 0 && buffer.readInt32LE(22) !== 0 &&
+          buffer.readUInt16LE(26) === 1 && buffer.readUInt16LE(28) === 24 && buffer.readUInt32LE(30) === 0 &&
+          buffer.readUInt32LE(10) >= 54 &&
+          buffer.readUInt32LE(10) + Math.ceil(buffer.readInt32LE(18) * 3 / 4) * 4 *
+            Math.abs(buffer.readInt32LE(22)) <= buffer.length) return 'bmp'
       // sharp 无法解析：ico/cur 特例（sharp 不支持）
       if (buffer.length > 4 && buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 1 && buffer[3] === 0) return 'ico'
       if (buffer.length > 4 && buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 2 && buffer[3] === 0) return 'ico'
@@ -130,7 +140,7 @@ export async function sniffMediaFormat(buffer, mediaType) {
 
   if (mediaType === 'video') {
     // ISO BMFF（mp4/mov）：前 4 字节 size + 'ftyp'
-    if (buffer.length > 12 && buffer.toString('ascii', 4, 8) === 'ftyp') return 'mp4'
+    if (buffer.length > 12 && buffer.toString('ascii', 4, 8) === 'ftyp') return buffer.toString('ascii', 8, 12) === 'qt  ' ? 'mov' : 'mp4'
     // Matroska/WebM：EBML magic 1A 45 DF A3
     if (buffer.length > 4 && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) return 'webm'
     return null
@@ -220,12 +230,15 @@ export async function createMediaRecord({
   const { coverUrl, poster } = derivePresentation({ uuid, format: finalFormat })
 
   const filename = `${uuid}.${finalFormat}`
-  await saveUploadedFile(buffer, filename)
 
   if (!UPLOADED_BY_TYPES.includes(uploadedByType)) {
     throw createError({ statusCode: 400, message: `无效的上传来源类型：${uploadedByType}` })
   }
 
+  const path = await saveUploadedFile(buffer, filename)
+  if (mediaType === 'video') metadata = await probeVideo(path)
+  if (extension === 'bmp') metadata = { width: buffer.readInt32LE(18), height: Math.abs(buffer.readInt32LE(22)) }
+  if (extension === 'ico' && buffer.length >= 8) metadata = { width: buffer[6] || 256, height: buffer[7] || 256 }
   const normalizedOwner = {
     id: owner?.id || null,
     name: owner?.name || '匿名用户',
@@ -243,7 +256,7 @@ export async function createMediaRecord({
     size: buffer.length,
     width: metadata.width || 0,
     height: metadata.height || 0,
-    duration: 0,
+    duration: metadata.duration || 0,
     poster,
     coverUrl,
     isWebp,
@@ -265,10 +278,19 @@ export async function createMediaRecord({
     moderationChecked: !(enableModeration && mediaType === 'image')
   }
 
-  await db.images.insert(record)
-
-  if (enableModeration && mediaType === 'image') {
-    await createModerationTask(record._id, uuid, filename)
+  try {
+    await db.images.insert(record)
+  } catch (error) {
+    deleteMediaFile(filename)
+    throw error
+  }
+  if (record.moderationStatus === 'pending') {
+    try {
+      await createModerationTask(record._id, uuid, filename)
+    } catch {
+      record.moderationStatus = 'failed'
+      await db.images.update({ _id: record._id }, { $set: { moderationStatus: 'failed' } })
+    }
   }
 
   return {
@@ -277,6 +299,7 @@ export async function createMediaRecord({
   }
 }
 
+const firstPages = new Map()
 export async function listVisibleMedia({ user = null, page = 1, limit = 20 }) {
   // 过滤/排序/分页下推到存储层（避免全表读入内存）。
   // 可见性与 canViewMedia 的语义保持一致：
@@ -304,17 +327,24 @@ export async function listVisibleMedia({ user = null, page = 1, limit = 20 }) {
   page = Math.max(1, parseInt(page) || 1)
   limit = Math.min(100, Math.max(1, parseInt(limit) || 20))
 
+  const generation = mediaGeneration()
+  const key = JSON.stringify(query)
+  const cached = firstPages.get(key)
+  const cacheable = page === 1 && limit === 20
+  if (cacheable && cached?.generation === generation) return cached.data
   const total = await db.images.count(query)
   const items = await db.images.findPage(query, {
-    sort: { uploadedAt: -1 },
+    sort: { uploadedAt: -1, _id: -1 },
     skip: (page - 1) * limit,
     limit
   })
 
-  return {
-    total,
-    items: items.map(item => toMediaRecord(item))
+  const data = { total, items: items.map(toMediaRecord) }
+  if (cacheable && generation === mediaGeneration()) {
+    if (firstPages.size >= 32) firstPages.delete(firstPages.keys().next().value)
+    firstPages.set(key, { generation, data })
   }
+  return data
 }
 
 export async function getMediaByUuid(uuid) {
@@ -389,27 +419,45 @@ export async function batchSoftDeleteMedia({ ids, user }) {
   return { deletedCount, errors }
 }
 
-/** 按查询条件物理删除媒体（文件 + 记录），供回收站清空与违规清空复用 */
-export async function purgeMedia(query) {
-  const items = await db.images.find(query)
-  let deletedCount = 0
-  const errors = []
-
-  for (const item of items) {
-    try {
-      deleteMediaFile(item.filename)
-      await db.images.remove({ _id: item._id })
-      deletedCount++
-    } catch {
-      errors.push(item.uuid)
-    }
-  }
-
-  return { deletedCount, errors }
+// 快照包含标识及状态版本。执行时只遍历已核对的对象，条件删除与恢复互斥。
+export async function purgeSnapshot(kind) {
+  const query = kind === 'trash' ? { isDeleted: true } : { isNsfw: true }
+  const items = await db.images.findPage(query, { sort: { _id: 1 } })
+  const revision = createHash('sha256').update(JSON.stringify([kind,
+    items.map(m => [m._id, m.updatedAt, m.deletedAt, m.filename, m.size])
+  ])).digest('hex')
+  return { items, query, revision }
 }
 
-export async function hardDeleteDeletedMedia() {
-  return purgeMedia({ isDeleted: true })
+export async function removeMediaVersion(item, query) {
+  const match = { ...query, _id: item._id, filename: item.filename }
+  if (item.updatedAt) match.updatedAt = item.updatedAt
+  if (!await db.images.remove(match)) return false
+  try {
+    deleteMediaFile(item.filename)
+    return true
+  } catch (error) {
+    await db.images.insert(item)
+    throw error
+  }
+}
+
+export async function purgeConfirmed(event, kind) {
+  const body = await readBody(event)
+  const { items, query, revision } = await purgeSnapshot(kind)
+  if (revision !== body?.revision) {
+    throw createError({ statusCode: 409, message: '清单有变化，请刷新后重新确认' })
+  }
+  const errors = []
+  let deletedCount = 0
+  for (const item of items) {
+    try {
+      if (!await removeMediaVersion(item, query)) { errors.push(item.uuid); continue }
+      deletedCount++
+    } catch { errors.push(item.uuid) }
+  }
+  return { success: true, data: { deletedCount, errors },
+    message: '已永久删除 ' + deletedCount + ' 项，未完成 ' + errors.length + ' 项' }
 }
 
 export async function assertAnonymousUploadAllowed(event) {

@@ -1,6 +1,8 @@
 import { requireAdmin } from '../../utils/auth.js'
 import { getMediaStats } from '../../utils/mediaService.js'
 
+import { mediaGeneration } from '../../utils/db.js'
+let generation = -1
 let statsCache = null
 let statsCacheTime = 0
 const CACHE_TTL = 60 * 1000
@@ -10,9 +12,10 @@ export default defineEventHandler(async (event) => {
     await requireAdmin(event)
 
     const now = Date.now()
+    const current = mediaGeneration()
     const forceRefresh = getQuery(event).refresh === 'true'
 
-    if (!forceRefresh && statsCache && (now - statsCacheTime) < CACHE_TTL) {
+    if (!forceRefresh && generation === current && statsCache && (now - statsCacheTime) < CACHE_TTL) {
       return {
         success: true,
         data: statsCache,
@@ -21,6 +24,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const stats = await getMediaStats()
+    generation = current
     statsCache = stats
     statsCacheTime = now
 

@@ -1,7 +1,7 @@
 import db from '../../utils/db.js'
 import { DEFAULT_APP_SETTINGS } from '../../utils/appSettingsDefaults.js'
 
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async () => {
   try {
     // 获取应用设置（公共部分，无需登录）
     const settings = await db.settings.findOne({ key: 'appSettings' })
@@ -25,6 +25,7 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       data: {
+        supportContact: settings.value.supportContact || '',
         appName: settings.value.appName || 'OneImg',
         appLogo: settings.value.appLogo || '',
         backgroundUrl: settings.value.backgroundUrl || '',

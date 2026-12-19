@@ -12,7 +12,7 @@
     >
       <div class="flex items-center gap-4">
         <button @click="mediaStore.toggleSelectAll" class="btn-secondary text-sm">
-          {{ mediaStore.isAllSelected ? '取消全选' : '全选' }}
+          {{ mediaStore.isAllSelected ? '取消全选' : '选择已加载的 ' + mediaStore.mediaItems.length + ' 项' }}
         </button>
         <span class="text-sm text-gray-600 dark:text-gray-400">
           已选择 {{ mediaStore.selectedIds.length }} 个媒体项
@@ -21,17 +21,11 @@
       <div class="flex items-center gap-2 flex-wrap justify-end">
         <button @click="openBatchLinksModal" class="btn-secondary text-sm">批量提取链接</button>
         <button @click="mediaStore.clearSelection" class="btn-secondary text-sm">取消选择</button>
-        <button @click="showBatchDeleteModal = true" class="btn-danger text-sm">批量删除</button>
+        <button v-if="authStore.isAdmin" @click="showBatchDeleteModal = true" class="btn-danger text-sm">批量删除</button>
       </div>
     </div>
 
     <section>
-      <!-- 匿名访客提示横幅（独立 v-if，不参与后续条件链——H2 修复） -->
-      <div v-if="!authStore.isAuthenticated && !mediaStore.loading && !mediaStore.error" class="mb-4 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800/50 text-sm text-blue-700 dark:text-blue-300">
-        <Icon name="heroicons:information-circle" class="w-4 h-4 inline mr-1" />
-        以下是公开分享的媒体。要上传自己的图片，请先登录（账号由管理员分配）。
-      </div>
-
       <div v-if="mediaStore.loading && mediaStore.mediaItems.length === 0" class="flex justify-center py-12">
         <Loading size="lg" />
       </div>
@@ -47,7 +41,7 @@
         <Icon name="heroicons:photo" class="w-24 h-24 mx-auto text-gray-300 dark:text-gray-600 mb-4" />
         <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-2">欢迎来到 {{ settingsStore.appSettings.appName || 'OneImg' }}</h3>
         <p class="text-gray-500 dark:text-gray-400 mb-1">这是一个个人媒体床：上传图片与视频，生成直链分享。</p>
-        <p class="text-gray-400 dark:text-gray-500">上传你的第一个媒体项吧</p>
+        <p class="text-gray-400 dark:text-gray-500">{{ authStore.isAuthenticated ? '上传你的第一个媒体项吧' : '暂无公开媒体，账号由管理员分配' }}</p>
       </div>
 
       <div v-else class="masonry-container">
@@ -79,7 +73,7 @@
       :alt="viewerMedia?.filename || ''"
       :info="viewerMediaInfo"
       :media-type="viewerMedia?.mediaType || 'image'"
-      :poster="viewerMedia?.poster || viewerMedia?.coverUrl || ''"
+      :poster="viewerMedia?.poster || ''"
       @close="closeViewer"
     />
 
@@ -91,7 +85,7 @@
       @close="showDeleteModal = false"
       @confirm="handleDelete"
     >
-      <p class="text-gray-600 dark:text-gray-400">确定要删除这个媒体项吗？删除后可在设置页面进行硬删除。</p>
+      <p class="text-gray-600 dark:text-gray-400">确定要删除这个媒体项吗？删除后保留 30 天，可请管理员在统计页恢复。</p>
     </Modal>
 
     <Modal
@@ -102,7 +96,7 @@
       @close="showBatchDeleteModal = false"
       @confirm="handleBatchDelete"
     >
-      <p class="text-gray-600 dark:text-gray-400">确定要删除选中的 {{ mediaStore.selectedIds.length }} 个媒体项吗？</p>
+      <p class="text-gray-600 dark:text-gray-400">确定要删除选中的 {{ mediaStore.selectedIds.length }} 个媒体项吗？可在统计页恢复，保留 30 天。</p>
     </Modal>
 
     <Modal
@@ -134,7 +128,7 @@
         <div>
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">输出结果</label>
           <textarea :value="batchLinksText" rows="10" readonly class="input w-full font-mono text-sm"></textarea>
-          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">共 {{ mediaStore.selectedItems.length }} 条，支持图片与视频统一提取。</p>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">共 {{ mediaStore.selectedItems.length }} 条，私有和待审核媒体只提供有权限的账号可打开的查看页。</p>
         </div>
       </div>
     </Modal>
@@ -162,7 +156,7 @@
 
           <div v-if="authStore.isAuthenticated" class="border-t border-gray-200 dark:border-gray-700"></div>
 
-          <div v-if="authStore.isAuthenticated" class="py-1">
+          <div v-if="canUseBranding" class="py-1">
             <button @click="handleSetAsBackgroundFromMenu" class="w-full px-3 py-2 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors flex items-center gap-2">
               <Icon name="heroicons:photo" class="w-4 h-4 text-gray-400" />
               设为全局背景
@@ -175,7 +169,7 @@
 
           <div v-if="authStore.isAuthenticated" class="border-t border-gray-200 dark:border-gray-700"></div>
 
-          <div v-if="authStore.isAuthenticated" class="py-1">
+          <div v-if="authStore.isAdmin || (authStore.isAuthenticated && contextMenuMedia?.ownerId === authStore.user?.id)" class="py-1">
             <button @click="handleDeleteFromMenu" class="w-full px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex items-center gap-2">
               <Icon name="heroicons:trash" class="w-4 h-4" />
               删除媒体
@@ -207,6 +201,7 @@
 </template>
 
 <script setup>
+import { useMediaChanges } from '~/composables/useMediaChanges'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useMediaStore } from '~/stores/media'
@@ -234,6 +229,11 @@ const contextMenuX = ref(0)
 const contextMenuY = ref(0)
 const contextMenuRef = ref(null)
 const contextMenuMedia = ref(null)
+const canUseBranding = computed(() => {
+  const item = contextMenuMedia.value
+  return authStore.isAdmin && item?.visibility === 'public' && item.mediaType === 'image'
+    && item.format !== 'tiff' && !['pending', 'failed'].includes(item.moderationStatus)
+})
 const showBatchLinksModal = ref(false)
 const batchLinkType = ref('direct')
 const loadMoreTrigger = ref(null)
@@ -292,7 +292,7 @@ function copyBatchLinks() {
     toastStore.error('没有可复制的链接')
     return
   }
-  copyToClipboard(batchLinksText.value).then(() => {
+  return copyToClipboard(batchLinksText.value).then(() => {
     toastStore.success('批量链接已复制到剪贴板')
     showBatchLinksModal.value = false
   }).catch(() => {
@@ -372,12 +372,12 @@ function handleCopyFromMenu(type) {
 }
 
 function handleSetAsBackgroundFromMenu() {
-  if (contextMenuMedia.value) handleSetAsBackground(window.location.origin + contextMenuMedia.value.url)
+  if (contextMenuMedia.value) handleSetAsBackground(contextMenuMedia.value.fullUrl)
   hideContextMenu()
 }
 
 function handleSetAsLogoFromMenu() {
-  if (contextMenuMedia.value) handleSetAsLogo(window.location.origin + contextMenuMedia.value.url)
+  if (contextMenuMedia.value) handleSetAsLogo(contextMenuMedia.value.fullUrl)
   hideContextMenu()
 }
 
@@ -439,7 +439,13 @@ function setupIntersectionObserver() {
 }
 
 watch(() => mediaStore.mediaItems.length, () => nextTick(() => setupIntersectionObserver()))
-watch(() => authStore.isAuthenticated, () => mediaStore.fetchMedia(true))
+function reloadMedia() {
+  closeViewer()
+  hideContextMenu()
+  mediaStore.fetchMedia(true)
+}
+watch(() => authStore.isAuthenticated, reloadMedia)
+useMediaChanges(reloadMedia)
 
 onMounted(async () => {
   updateColumnCount()

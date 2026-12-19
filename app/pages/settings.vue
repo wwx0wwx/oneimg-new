@@ -115,11 +115,15 @@
               placeholder="例如: https://example.com 或 http://127.0.0.1:8080"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              用于通知消息中的媒体完整链接，留空则自动使用请求时的 Host
+              用于分享和通知的完整链接，留空则自动使用请求时的 Host
             </p>
           </div>
 
           <div class="pt-4">
+            <label class="block mb-4 text-sm">登录页求助方式（公开）
+              <input class="input mt-2" v-model="appSettings.supportContact" placeholder="站长邮箱或其他联系方式" />
+            </label>
+            <NuxtLink to="/api?tab=users" class="mr-4 text-primary-600">管理用户</NuxtLink>
             <button type="submit" class="btn-primary" :disabled="savingApp || !settingsStore.appSettingsLoaded">
               {{ savingApp ? '保存中...' : (settingsStore.appSettingsLoaded ? '保存设置' : '配置未加载（已禁用保存）') }}
             </button>
@@ -191,18 +195,19 @@
           </div>
 
           <!-- 预览：仅展示服务端净化后保存的内容，避免渲染未经净化的原始输入 -->
-          <div v-if="announcementSettings.enabled && savedAnnouncementContent" class="space-y-2">
+          <button v-if="announcementSettings.enabled" type="button" class="btn-secondary" :disabled="savingAnnouncement" @click="previewAnnouncement">预览公告</button>
+          <div v-if="announcementSettings.enabled && previewReady" class="space-y-2">
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              预览效果（保存后实际生效的净化内容）
+              预览效果（已过滤不支持的标签和属性）
             </label>
             <div class="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-lg border border-gray-200 dark:border-gray-700">
               <div v-html="savedAnnouncementContent" class="prose prose-sm dark:prose-invert max-w-none"></div>
             </div>
-            <p class="text-xs text-gray-400 dark:text-gray-500">点击"保存公告设置"后刷新预览；不支持的标签/属性会被自动移除</p>
+            <p class="text-xs text-gray-400 dark:text-gray-500">仅点击保存并确认后才会发布</p>
           </div>
 
           <div class="pt-4">
-            <button type="submit" class="btn-primary" :disabled="savingAnnouncement">
+            <button type="submit" class="btn-primary" :disabled="savingAnnouncement || !settingsStore.appSettingsLoaded || (announcementSettings.enabled && !previewReady)">
               {{ savingAnnouncement ? '保存中...' : '保存公告设置' }}
             </button>
           </div>
@@ -232,7 +237,7 @@
 
           <!-- 修改密码 -->
           <div>
-            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">修改密码</h3>
+            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3" id="password">修改密码</h3>
             <form @submit.prevent="updatePassword" class="space-y-3">
               <input
                 v-model="passwordForm.oldPassword"
@@ -264,7 +269,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useSettingsStore } from '~/stores/settings'
 import { useToastStore } from '~/stores/toast'
@@ -284,8 +289,10 @@ const appSettings = reactive({
   appLogo: '',
   backgroundUrl: '',
   backgroundBlur: 0,
+  supportContact: '',
   siteUrl: ''
 })
+let originalSettings = {}
 const logoError = ref(false)
 const backgroundError = ref(false)
 const savingApp = ref(false)
@@ -299,6 +306,22 @@ const announcementSettings = reactive({
 const savingAnnouncement = ref(false)
 // 服务端净化后保存的公告内容，用于安全预览
 const savedAnnouncementContent = ref('')
+const previewSource = ref(null)
+const previewReady = computed(() => previewSource.value === announcementSettings.content && !!savedAnnouncementContent.value)
+async function previewAnnouncement() {
+  const content = announcementSettings.content
+  try {
+    const result = await $fetch('/api/settings/preview', {
+      method: 'POST', headers: authStore.authHeader, body: { content }
+    })
+    if (announcementSettings.content !== content) return
+    savedAnnouncementContent.value = result.content.trim()
+    previewSource.value = content
+    if (!previewReady.value) toastStore.error('请输入有效的公告内容')
+  } catch {
+    toastStore.error('预览失败，请重试')
+  }
+}
 
 // 账户设置
 const newUsername = ref('')
@@ -324,14 +347,10 @@ async function saveAppSettings() {
   }
 
   try {
-    const result = await settingsStore.saveAppSettings({
-      appName: appSettings.appName,
-      appLogo: appSettings.appLogo,
-      backgroundUrl: appSettings.backgroundUrl,
-      backgroundBlur: appSettings.backgroundBlur,
-      siteUrl: appSettings.siteUrl,
-      announcement: announcementSettings
-    })
+    const changes = Object.fromEntries(Object.entries(appSettings).filter(([key, value]) => value !== originalSettings[key]))
+    if (!Object.keys(changes).length) return toastStore.success('设置没有变化')
+    const result = await settingsStore.saveAppSettings(changes)
+    if (result.success) Object.assign(originalSettings, changes)
 
     if (result.success) {
       toastStore.success('设置已保存')
@@ -347,6 +366,8 @@ async function saveAppSettings() {
 
 // 保存公告设置（只更新公告相关字段）
 async function saveAnnouncementSettings() {
+  if (announcementSettings.enabled && !previewReady.value) return
+  if (!settingsStore.appSettingsLoaded || !window.confirm('将发布当前公告设置，确认继续？')) return
   savingAnnouncement.value = true
 
   try {
@@ -438,6 +459,7 @@ async function updatePassword() {
       toastStore.success('密码已更新（其他设备的登录已全部失效）')
       if (response.data?.token) {
         authStore.setToken(response.data.token)
+        await authStore.verify()
       }
       passwordForm.oldPassword = ''
       passwordForm.newPassword = ''
@@ -464,7 +486,10 @@ onMounted(async () => {
   appSettings.appLogo = settingsStore.appSettings.appLogo || ''
   appSettings.backgroundUrl = settingsStore.appSettings.backgroundUrl || ''
   appSettings.backgroundBlur = settingsStore.appSettings.backgroundBlur || 0
+  appSettings.supportContact = settingsStore.appSettings.supportContact || ''
   appSettings.siteUrl = settingsStore.appSettings.siteUrl || ''
+
+  originalSettings = { ...appSettings }
 
   // 同步公告设置
   const announcement = settingsStore.appSettings.announcement || {}
@@ -472,6 +497,7 @@ onMounted(async () => {
   announcementSettings.content = announcement.content || ''
   announcementSettings.displayType = announcement.displayType || 'modal'
   savedAnnouncementContent.value = announcement.content || ''
+  previewSource.value = announcementSettings.content
 
   // 设置当前用户名
   newUsername.value = ''

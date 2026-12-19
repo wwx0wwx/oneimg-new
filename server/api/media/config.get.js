@@ -1,6 +1,6 @@
 import { getUploadPolicy } from '../../utils/uploadPolicy.js'
 
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async () => {
   const policy = await getUploadPolicy()
 
   // 视图保持历史 mediaConfig 形状（前端兼容）；实际读写已指向 uploadPolicy 策略域

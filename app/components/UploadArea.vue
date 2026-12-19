@@ -18,7 +18,7 @@
       @dragleave.prevent="handleDragLeave"
       @drop.prevent="handleDrop"
       tabindex="0"
-      @keydown.enter="triggerFileInput"
+      @keydown.enter.self="triggerFileInput"
     >
       <!-- 上传中遮罩 -->
       <div v-if="isUploading" class="absolute inset-0 flex items-center justify-center bg-white/80 dark:bg-gray-800/80 rounded-xl z-10">
@@ -31,7 +31,7 @@
       </div>
 
       <!-- 内容区域 - 固定高度避免状态切换时高度变化，移动端增加高度 -->
-      <div class="upload-content h-[180px] sm:h-[148px]">
+      <div class="upload-content min-h-[148px]">
         <!-- 加载中骨架屏 - 配置未加载完成时显示 -->
         <template v-if="!configLoaded">
           <!-- 骨架图标 -->
@@ -52,8 +52,9 @@
           <div class="mb-4">
             <Icon name="heroicons:no-symbol" class="w-16 h-16 mx-auto text-gray-300 dark:text-gray-600" />
           </div>
-          <!-- 禁用提示 -->
-          <div class="space-y-3">
+          <button v-if="configError" @click.stop="fetchConfig" class="btn-secondary">上传配置加载失败，重试</button>
+        <!-- 禁用提示 -->
+          <div v-if="!configError" class="space-y-3">
             <p class="text-lg font-medium text-gray-400 dark:text-gray-500">
               匿名上传未开放
             </p>
@@ -72,6 +73,15 @@
             <Icon name="heroicons:cloud-arrow-up" class="w-16 h-16 mx-auto text-gray-400 dark:text-gray-500" />
           </div>
 
+          <div class="mb-3 text-sm" @click.stop>
+            <label v-if="authStore.isAuthenticated">上传后可见范围
+              <select v-model="visibility" class="input w-auto" aria-label="上传后可见范围">
+                <option value="private">仅本人及管理员</option>
+                <option value="public">所有访客（公开）</option>
+              </select>
+            </label>
+            <strong v-else>匿名上传将公开，所有访客可见</strong>
+          </div>
           <!-- 提示文字 -->
           <div class="space-y-2 sm:space-y-3">
             <p class="text-base sm:text-lg font-medium text-gray-700 dark:text-gray-300">
@@ -79,22 +89,21 @@
               <span v-if="authStore.isAuthenticated" class="block sm:inline">
                 <span class="hidden sm:inline">{{ ' ' }} 或 {{ ' ' }}</span>
                 <span class="sm:hidden"> 或 </span>
-                <span
+                <button type="button"
                   @click.stop="showUrlModal = true"
-                  @keydown.enter="showUrlModal = true"
                   class="hover:text-primary-600 dark:hover:text-primary-500 cursor-pointer hover:underline transition-all duration-300"
-                  >使用URL上传</span>
+                  >使用URL上传</button>
               </span>
             </p>
             <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400">
-              支持 JPG / PNG / GIF / WebP / MP4 等 {{ allowedFormats.length }} 种格式
+              支持 {{ allowedFormats.slice(0, 5).join(' / ').toUpperCase() }}（共 {{ allowedFormats.length }} 种）
               <button type="button" class="text-primary-500 hover:underline" @click.stop="showAllFormats = !showAllFormats">
                 {{ showAllFormats ? '收起' : '查看全部' }}
               </button>
               <span v-if="showAllFormats" class="block mt-1 text-xs text-gray-400">{{ allowedFormats.join(' · ').toUpperCase() }}</span>
             </p>
             <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400">
-              单张最大 {{ formatFileSize(maxFileSize) }}
+              单文件最大 {{ formatFileSize(maxFileSize) }}
             </p>
           </div>
         </template>
@@ -121,6 +130,10 @@
       @confirm="handleUrlUpload"
     >
       <div class="space-y-4">
+        <p>{{ visibility === 'public' ? '公开导入，所有访客可见' : '私有导入，仅本人及管理员可见' }}</p>
+        <ul v-if="!urlUploadInProgress" class="max-h-32 overflow-auto text-sm text-red-500">
+          <li v-for="item in urlUploadItems.filter(item => item.error)" :key="item.url" class="break-all">{{ item.url }} · {{ item.error }}</li>
+        </ul>
         <!-- URL输入区域 -->
         <div v-if="!urlUploadInProgress">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -217,7 +230,7 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { formatFileSize } from '~/utils/format'
 import { useAuthStore } from '~/stores/auth'
 import { useMediaStore } from '~/stores/media'
-import { useSettingsStore } from '~/stores/settings'
+import { importUrls, readImportEvents } from '../../shared/importEvents.js'
 import { useToastStore } from '~/stores/toast'
 
 // 延迟函数
@@ -225,7 +238,7 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
 const authStore = useAuthStore()
 const mediaStore = useMediaStore()
-const settingsStore = useSettingsStore()
+
 const toastStore = useToastStore()
 
 const fileInput = ref(null)
@@ -255,7 +268,7 @@ watch(showUrlModal, (visible) => {
 })
 
 // 配置
-import { MEDIA_FORMATS } from '../../shared/mediaFormats.js'
+import { MEDIA_FORMATS, MIME_BY_EXT, normalizeExtension } from '../../shared/mediaFormats.js'
 const allowedFormats = ref([...MEDIA_FORMATS])
 const maxFileSize = ref(10 * 1024 * 1024) // 10MB
 // 初始值为 null，表示配置尚未加载
@@ -264,49 +277,39 @@ const publicApiEnabled = ref(null)
 // 计算是否禁用上传（未登录且公共上传已禁用）
 // 配置未加载时（null），不显示禁用状态，避免闪烁
 const isDisabled = computed(() => {
-  if (!configLoaded.value) return false
+  if (!configLoaded.value || configError.value) return true
   return !authStore.isAuthenticated && publicApiEnabled.value === false
 })
 
 // 计算接受的文件类型
-const acceptTypes = computed(() => {
-  const mimeMap = {
-    'jpg': 'image/jpeg',
-    'jpeg': 'image/jpeg',
-    'png': 'image/png',
-    'gif': 'image/gif',
-    'webp': 'image/webp',
-    'avif': 'image/avif',
-    'svg': 'image/svg+xml',
-    'bmp': 'image/bmp',
-    'ico': 'image/x-icon',
-    'apng': 'image/apng',
-    'tiff': 'image/tiff',
-    'tif': 'image/tiff',
-    'mp4': 'video/mp4',
-    'webm': 'video/webm',
-    'mov': 'video/quicktime'
-  }
-  return allowedFormats.value.map(f => mimeMap[f] || `.${f}`).join(',')
-})
-
+const visibility = ref('private')
+const acceptTypes = computed(() => allowedFormats.value.map(ext => MIME_BY_EXT[ext]).join(','))
+const configError = ref(false)
 // 获取配置
+let configRequest = 0
 async function fetchConfig() {
+  const request = ++configRequest
+  configError.value = false
+  configLoaded.value = false
   try {
     const mediaResponse = await fetch('/api/media/config', {
       headers: authStore.isAuthenticated ? authStore.authHeader : {}
     })
 
+    if (!mediaResponse.ok) throw Error('配置不可用')
     if (mediaResponse.ok) {
       const data = await mediaResponse.json()
+      if (request !== configRequest) return
+      if (!data.success || !data.data?.allowedExtensions?.length) throw Error('上传配置不完整')
       if (data.success) {
-        allowedFormats.value = data.data.allowedExtensions || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico', 'apng', 'tiff', 'tif', 'mp4', 'webm', 'mov']
+        allowedFormats.value = data.data.allowedExtensions || [...MEDIA_FORMATS]
+        visibility.value = data.data.defaultUserVisibility === 'public' ? 'public' : 'private'
         publicApiEnabled.value = data.data.allowAnonymousUpload === true
 
         if (authStore.isAuthenticated) {
           const role = authStore.role
           maxFileSize.value = role === 'admin'
-            ? (data.data.adminMaxFileSize || 300 * 1024 * 1024)
+            ? (data.data.adminMaxFileSize || 100 * 1024 * 1024)
             : (data.data.userMaxFileSize || 100 * 1024 * 1024)
         } else {
           maxFileSize.value = data.data.anonymousMaxFileSize || 10 * 1024 * 1024
@@ -314,9 +317,11 @@ async function fetchConfig() {
       }
     }
   } catch (error) {
+    if (request !== configRequest) return
+    configError.value = true
     console.error('获取媒体配置失败:', error)
   } finally {
-    configLoaded.value = true
+    if (request === configRequest) configLoaded.value = true
   }
 }
 
@@ -338,11 +343,11 @@ function handleFileSelect(event) {
 }
 
 // 处理拖拽
-function handleDragOver(event) {
+function handleDragOver() {
   isDragging.value = true
 }
 
-function handleDragLeave(event) {
+function handleDragLeave() {
   isDragging.value = false
 }
 
@@ -391,7 +396,7 @@ function globalPasteHandler(event) {
 // 验证单个文件
 function validateFile(file) {
   // 验证文件类型
-  const ext = file.name.split('.').pop()?.toLowerCase()
+  const ext = normalizeExtension(file.name.split('.').pop())
   if (!allowedFormats.value.includes(ext)) {
     return { valid: false, error: `${file.name}: 不支持的媒体格式` }
   }
@@ -405,9 +410,10 @@ function validateFile(file) {
 }
 
 // 上传单个文件
-async function uploadSingleFile(file) {
+async function uploadSingleFile(file, audience) {
   const formData = new FormData()
   formData.append('file', file)
+  if (authStore.isAuthenticated) formData.append('visibility', audience)
 
   const url = authStore.isAuthenticated ? '/api/upload/private' : '/api/upload/public'
   const headers = authStore.isAuthenticated ? { ...authStore.authHeader } : {}
@@ -435,11 +441,9 @@ async function uploadFiles(files) {
     return
   }
 
-  // 检查公共 API 是否启用（未登录时）；配置未加载完时不误报（B14）
-  if (!authStore.isAuthenticated && publicApiEnabled.value === false) {
-    toastStore.error('访客上传已禁用，请登录后上传')
-    return
-  }
+  if (isDisabled.value) return
+  const account = authStore.token
+  const audience = visibility.value
 
   // 过滤出有效的媒体文件
   const validFiles = []
@@ -468,13 +472,17 @@ async function uploadFiles(files) {
   let failCount = 0
 
   try {
-    // 串行上传，每次间隔 300ms 避免给服务器造成压力
+    // 串行上传，每次间隔 100ms 避免给服务器造成压力
     for (let i = 0; i < validFiles.length; i++) {
       const file = validFiles[i]
       uploadProgress.value = `上传中 (${i + 1}/${validFiles.length})...`
 
+      if (account !== authStore.token || isDisabled.value) {
+        toastStore.error('登录状态已变化，已停止剩余上传')
+        break
+      }
       try {
-        const result = await uploadSingleFile(file)
+        const result = await uploadSingleFile(file, audience)
         if (result.success) {
           successCount++
         } else {
@@ -495,7 +503,7 @@ async function uploadFiles(files) {
     // 显示最终结果
     if (successCount > 0) {
       if (failCount > 0) {
-        toastStore.success(`成功上传 ${successCount} 张，失败 ${failCount} 张`)
+        toastStore.success(`成功上传 ${successCount} 项，失败 ${failCount} 项`)
       } else {
         toastStore.success(`成功上传 ${successCount} 个媒体项`)
       }
@@ -530,11 +538,8 @@ async function handleUrlUpload() {
   }
 
   // 解析多行URL
-  const urls = imageUrls.value
-    .split('\n')
-    .map(u => u.trim())
-    .filter(u => u.length > 0)
-
+  const urls = importUrls(imageUrls.value)
+  urlImportSuccessCount.value = 0
   if (urls.length === 0) {
     toastStore.error('请输入至少一个媒体 URL')
     return
@@ -587,7 +592,7 @@ async function handleUrlUpload() {
         'Content-Type': 'application/json',
         ...authStore.authHeader
       },
-      body: JSON.stringify({ urls })
+      body: JSON.stringify({ urls, visibility: visibility.value })
     })
 
     if (!response.ok) {
@@ -595,44 +600,7 @@ async function handleUrlUpload() {
       throw new Error(errorData.message || '上传失败')
     }
 
-    // 读取SSE流
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-
-      // 解析SSE事件（兼容 CRLF 与 LF 两种行结束符）
-      const lines = buffer.split(/\r?\n/)
-      buffer = lines.pop() || '' // 保留不完整的行
-
-      let eventType = ''
-      let eventData = ''
-
-      for (const line of lines) {
-        if (line.startsWith('event: ')) {
-          eventType = line.slice(7)
-        } else if (line.startsWith('data: ')) {
-          eventData = line.slice(6)
-
-          if (eventType && eventData) {
-            try {
-              const data = JSON.parse(eventData)
-              handleSSEEvent(eventType, data)
-            } catch (e) {
-              console.error('解析SSE数据失败:', e)
-            }
-            eventType = ''
-            eventData = ''
-          }
-        }
-      }
-    }
-
+    await readImportEvents(response.body, handleSSEEvent)
   } catch (error) {
     console.error('URL上传失败:', error)
     toastStore.error(error.message || '上传失败，请稍后重试')
@@ -678,15 +646,18 @@ function handleSSEEvent(eventType, data) {
       if (successCount > 0 && failCount === 0) {
         toastStore.success(`成功导入 ${successCount} 个媒体项`)
       } else if (successCount > 0 && failCount > 0) {
-        toastStore.success(`成功 ${successCount} 张，失败 ${failCount} 张`)
+        toastStore.success(`成功 ${successCount} 项，失败 ${failCount} 项`)
       } else if (failCount > 0) {
         toastStore.error(`全部下载失败`)
       }
-      // 上传完成后自动关闭弹窗
-      showUrlModal.value = false
-      imageUrls.value = ''
-      urlUploadItems.value = []
-      urlUploadProgress.value = { total: 0, completed: 0 }
+      if (failCount) {
+        urlUploadItems.value = data.results.filter(item => !item.success)
+        imageUrls.value = urlUploadItems.value.map(item => item.url).join('\n')
+      } else {
+        showUrlModal.value = false
+        imageUrls.value = ''
+        urlUploadItems.value = []
+      }
       break
 
     case 'error':
@@ -695,6 +666,8 @@ function handleSSEEvent(eventType, data) {
       break
   }
 }
+
+watch(() => authStore.isAuthenticated, fetchConfig)
 
 onMounted(async () => {
   await fetchConfig()

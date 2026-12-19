@@ -89,6 +89,7 @@
           <p class="text-center text-xs text-gray-400 dark:text-gray-500">
             账号由管理员分配 · 忘记密码请联系管理员重置
           </p>
+          <p class="text-xs text-center text-gray-500">{{ settings.appSettings.supportContact || '首次部署请查看服务器启动日志中的管理员登录信息' }}</p>
         </form>
       </div>
     </div>
@@ -96,10 +97,12 @@
 </template>
 
 <script setup>
+import { useSettingsStore } from '~/stores/settings'
 import { ref } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useToastStore } from '~/stores/toast'
 
+const settings = useSettingsStore()
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
@@ -135,6 +138,10 @@ async function handleLogin() {
     const result = await authStore.login(form.value.username, form.value.password)
 
     if (result.success) {
+      if (authStore.user?.requirePasswordChange) {
+        toastStore.success('请先修改初始密码')
+        return router.push('/settings#password')
+      }
       toastStore.success('登录成功')
       router.push(route.query.redirect || '/')
     } else {

@@ -1,6 +1,7 @@
 import db from './db.js'
+import { randomUUID } from 'node:crypto'
 import { ALL_MEDIA_FORMATS, normalizeExtension } from './media.js'
-import { getDefaultContentSafetyConfig } from './moderation.js'
+import { getDefaultContentSafetyConfig, validateProviderConfig } from './moderation.js'
 
 /**
  * 上传策略单一事实源（uploadPolicy）。
@@ -91,7 +92,7 @@ function sanitizeContentSafety(cs = {}) {
   }
   return {
     enabled: cs.enabled === true,
-    provider: typeof cs.provider === 'string' ? cs.provider : 'elysiatools',
+    provider: typeof cs.provider === 'string' ? cs.provider : 'nsfwdet',
     autoBlacklistIp: cs.autoBlacklistIp === true,
     providers
   }
@@ -100,6 +101,7 @@ function sanitizeContentSafety(cs = {}) {
 function normalizePolicy(value = {}) {
   const d = DEFAULT_UPLOAD_POLICY
   return {
+    revision: value.revision || 'initial',
     allowAnonymousUpload: value.allowAnonymousUpload === true,
     allowedExtensions: normalizeAllowedExtensions(value.allowedExtensions),
     sizeLimits: {
@@ -148,34 +150,60 @@ function mergeFromLegacy({ mediaConfig = {}, publicApiConfig = {}, privateApiCon
 }
 
 /**
- * 读取上传策略：优先新键 uploadPolicy；否则由旧三键即时合并（不落库）。
+ * 读取统一策略，旧配置超过硬上限时按实际可用的上限展示。
  * 调用方（上传/导入/限速/审核队列/配置端点）统一使用本函数。
  */
 export async function getUploadPolicy() {
   const doc = await db.settings.findOne({ key: 'uploadPolicy' })
   if (doc?.value) {
-    return normalizePolicy(doc.value)
+    const policy = normalizePolicy(doc.value)
+    for (const key of Object.keys(policy.sizeLimits)) {
+      policy.sizeLimits[key] = Math.min(policy.sizeLimits[key], 100 * 1024 * 1024)
+    }
+    return policy
   }
   // 理论上启动迁移保证新键存在；兜底返回默认值并交由下次启动迁移落库
   return normalizePolicy(DEFAULT_UPLOAD_POLICY)
 }
 
-/** 保存完整 uploadPolicy（规范化后落库） */
+// 单一写入口。以数据库条件更新防止并发请求用过期表单覆盖新策略。
 export async function saveUploadPolicy(policy) {
-  const merged = normalizePolicy(policy)
-  await db.settings.update(
-    { key: 'uploadPolicy' },
-    { $set: { value: merged, updatedAt: new Date().toISOString() } },
-    { upsert: true }
-  )
+  const doc = await db.settings.findOne({ key: 'uploadPolicy' })
+  const expected = doc?.value?.revision || 'initial'
+  const conflict = () => createError({ statusCode: 409, message: '策略已被修改，请刷新后重试' })
+  if (policy.revision && policy.revision !== expected) throw conflict()
+  if (!Array.isArray(policy.allowedExtensions) || !policy.allowedExtensions.length ||
+    policy.allowedExtensions.some(ext => !ALL_MEDIA_FORMATS.includes(normalizeExtension(ext)))) {
+    throw createError({ statusCode: 400, message: '请至少选择一种有效格式' })
+  }
+  const merged = normalizePolicy({ ...policy, revision: randomUUID() })
+  const cs = merged.contentSafety
+  if (cs.enabled) {
+    const validation = validateProviderConfig(cs.provider, cs.providers[cs.provider] || {})
+    if (!validation.valid) throw createError({ statusCode: 400, message: validation.error })
+    if (cs.provider === 'nsfw_detector' && !cs.providers.nsfw_detector?.apiUrl) {
+      throw createError({ statusCode: 400, message: '请填写自建审核地址' })
+    }
+  }
+  if (merged.processing.quality > 100 || Object.values(merged.sizeLimits).some(size => size > 100 * 1024 * 1024)) {
+    throw createError({ statusCode: 400, message: '质量及单文件上限均不可超过 100' })
+  }
+  const fields = { value: merged, updatedAt: new Date().toISOString() }
+  if (!doc) await db.settings.insert({ key: 'uploadPolicy', ...fields })
+  else {
+    const result = await db.settings.update({ _id: doc._id, 'value.revision': doc.value?.revision || { $exists: false } }, { $set: fields })
+    if (!result.numAffected) throw conflict()
+  }
   return merged
 }
 
-/**
- * 启动迁移（幂等）：旧键存在且新键不存在时合并落库；旧键原样保留（回滚窗口）。
- * 已存在新键则跳过——回滚到旧版本修改旧键后再次升级时，以旧键重新合并会覆盖新键变更，
- * 因此检测到"旧键比新键新"（updatedAt 更晚）时重新合并。
- */
+export function mergeProcessing(current, body) {
+  const flat = processingToFlat(current)
+  if (body.convertToPng) flat.convertToWebp = false
+  if (body.convertToWebp) flat.convertToPng = false
+  return flatToProcessing({ ...flat, ...body })
+}
+
 export async function migrateToUploadPolicy() {
   // v2.2：新键存在即跳过（旧键不再被读取或双写）；
   // 新键不存在时由旧键（若在）或默认值生成——覆盖全新安装与 v1.x 升级两种路径

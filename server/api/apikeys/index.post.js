@@ -54,7 +54,7 @@ export default defineEventHandler(async (event) => {
       message: 'API Key 创建成功',
       data: {
         id: newKey._id,
-        key: newKey.key,
+        key: apiKey,
         name: newKey.name,
         isDefault: newKey.isDefault,
         enabled: newKey.enabled,

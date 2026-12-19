@@ -69,7 +69,7 @@ export default defineNuxtConfig({
     // 移除 x-powered-by 响应头
     
     experimental: {
-      // S2：全局 body 上限收紧（上传端点由 multer/nitro 自行控制 multipart 流式大小）
+      // S2：全局 body 上限收紧（上传端点使用 Busboy 对 multipart 流式计数）
       bodySizeLimit: '16mb'
     },
     routeRules: {

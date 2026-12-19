@@ -5,13 +5,21 @@
 
 /** 替换模板变量（{{key}} 占位符，对象值序列化为 JSON） */
 export function replaceTemplateVariables(template, variables) {
-  let result = template
-  for (const [key, value] of Object.entries(variables)) {
-    const placeholder = `{{${key}}}`
-    const replacement = typeof value === 'object' ? JSON.stringify(value) : String(value)
-    result = result.split(placeholder).join(replacement)
+  function interpolate(value) {
+    if (typeof value !== 'string') return value
+    return value.replace(/{{(\w+)}}/g, (raw, key) => {
+      if (!Object.hasOwn(variables, key)) return raw
+      const data = variables[key]
+      return typeof data === 'object' ? JSON.stringify(data) : String(data)
+    })
   }
-  return result
+  try {
+    const result = JSON.parse(template, (_key, value) =>
+      value === '{{data}}' ? variables.data : interpolate(value))
+    return JSON.stringify(result)
+  } catch {
+    return interpolate(template)
+  }
 }
 
 /**

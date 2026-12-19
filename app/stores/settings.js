@@ -1,9 +1,6 @@
 import { defineStore } from 'pinia'
 import { useAuthStore } from './auth'
 
-import { MEDIA_FORMATS } from '../../shared/mediaFormats.js'
-const DEFAULT_MEDIA_EXTENSIONS = [...MEDIA_FORMATS]
-
 export const useSettingsStore = defineStore('settings', {
   state: () => ({
     appSettings: {
@@ -20,36 +17,8 @@ export const useSettingsStore = defineStore('settings', {
         displayType: 'modal'
       }
     },
-    publicApiConfig: {
-      enableCompression: false,
-      compressionQuality: 80,
-      convertToWebp: false,
-      convertToPng: false,
-      rateLimit: 10,
-      allowConcurrent: false,
-      contentSafety: {
-        enabled: false,
-        provider: 'elysiatools',
-        autoBlacklistIp: false,
-        providers: {}
-      }
-    },
-    privateApiConfig: {
-      maxFileSize: 100 * 1024 * 1024,
-      enableCompression: false,
-      compressionQuality: 80,
-      convertToWebp: false,
-      convertToPng: false,
-    },
+    appSettingsLoaded: false,
     apiKeys: [],
-    mediaConfig: {
-      allowAnonymousUpload: false,
-      allowedExtensions: DEFAULT_MEDIA_EXTENSIONS,
-      anonymousMaxFileSize: 10 * 1024 * 1024,
-      userMaxFileSize: 50 * 1024 * 1024,
-      adminMaxFileSize: 100 * 1024 * 1024,
-      defaultUserVisibility: 'private'
-    },
     loading: false
   }),
 
@@ -59,6 +28,7 @@ export const useSettingsStore = defineStore('settings', {
         const response = await $fetch('/api/settings/public')
 
         if (response.success) {
+          this.appSettings.supportContact = response.data.supportContact
           this.appSettings.appName = response.data.appName
           this.appSettings.appLogo = response.data.appLogo
           this.appSettings.backgroundUrl = response.data.backgroundUrl
@@ -114,120 +84,6 @@ export const useSettingsStore = defineStore('settings', {
       }
     },
 
-
-    async fetchPublicApiConfig() {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/config/public', {
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.publicApiConfig = {
-            ...this.publicApiConfig,
-            ...response.data
-          }
-        }
-      } catch (error) {
-        console.error('获取公共 API 配置失败:', error)
-      }
-    },
-
-    async savePublicApiConfig(config) {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/config/public', {
-          method: 'PUT',
-          body: config,
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.publicApiConfig = response.data
-          return { success: true }
-        }
-
-        return { success: false, message: response.message }
-      } catch (error) {
-        return { success: false, message: error.data?.message || '保存失败' }
-      }
-    },
-
-    async fetchPrivateApiConfig() {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/config/private', {
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.privateApiConfig = response.data
-        }
-      } catch (error) {
-        console.error('获取私有 API 配置失败:', error)
-      }
-    },
-
-    async savePrivateApiConfig(config) {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/config/private', {
-          method: 'PUT',
-          body: config,
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.privateApiConfig = response.data
-          return { success: true }
-        }
-
-        return { success: false, message: response.message }
-      } catch (error) {
-        return { success: false, message: error.data?.message || '保存失败' }
-      }
-    },
-
-    async fetchMediaConfig() {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/media/config', {
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.mediaConfig = response.data
-        }
-      } catch (error) {
-        console.error('获取媒体配置失败:', error)
-      }
-    },
-
-    async saveMediaConfig(config) {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/media/config', {
-          method: 'PUT',
-          body: config,
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.mediaConfig = response.data
-          return { success: true }
-        }
-
-        return { success: false, message: response.message }
-      } catch (error) {
-        return { success: false, message: error.data?.message || '保存失败' }
-      }
-    },
 
     async fetchUsers() {
       const authStore = useAuthStore()
@@ -297,7 +153,7 @@ export const useSettingsStore = defineStore('settings', {
         })
 
         if (response.success) {
-          this.apiKeys.push(response.data)
+          this.apiKeys.push({ ...response.data, key: undefined })
           return { success: true, data: response.data }
         }
 
@@ -320,7 +176,7 @@ export const useSettingsStore = defineStore('settings', {
         if (response.success) {
           const index = this.apiKeys.findIndex(k => k.id === id)
           if (index > -1) {
-            this.apiKeys[index] = response.data
+            this.apiKeys[index] = { ...response.data, key: undefined }
           }
           return { success: true, data: response.data }
         }
@@ -343,26 +199,6 @@ export const useSettingsStore = defineStore('settings', {
         if (response.success) {
           this.apiKeys = this.apiKeys.filter(k => k.id !== id)
           return { success: true }
-        }
-
-        return { success: false, message: response.message }
-      } catch (error) {
-        return { success: false, message: error.data?.message || '删除失败' }
-      }
-    },
-
-    async hardDeleteImages() {
-      const authStore = useAuthStore()
-
-      try {
-        const response = await $fetch('/api/settings/hard-delete', {
-          method: 'POST',
-          headers: authStore.authHeader
-        })
-
-        if (response.success) {
-          this.appSettings.deletedImagesCount = 0
-          return { success: true, message: response.message, count: response.data.deletedCount }
         }
 
         return { success: false, message: response.message }

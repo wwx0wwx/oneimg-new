@@ -16,7 +16,8 @@ export default defineEventHandler(async (event) => {
 
   const origin = await resolveSiteUrl(event)
   const all = await db.images.find({ _id: { $in: ids }, isDeleted: false })
-  const visible = all
+  const byId = new Map(all.map(item => [item._id, item]))
+  const visible = ids.map(id => byId.get(id)).filter(Boolean)
     .map(toMediaRecord)
     .filter(item => !item.isDeleted)
     // NSFW媒体仅允许所有者和管理员查看

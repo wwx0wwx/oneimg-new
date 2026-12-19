@@ -15,9 +15,11 @@ if (!existsSync(uploadsDir)) {
   mkdirSync(uploadsDir, { recursive: true })
 }
 
-export const IMAGE_FORMATS = ['jpeg', 'jpg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico', 'apng', 'tiff', 'tif']
-export const VIDEO_FORMATS = ['mp4', 'webm', 'mov']
-export const ALL_MEDIA_FORMATS = [...IMAGE_FORMATS, ...VIDEO_FORMATS]
+import { IMAGE_FORMATS, VIDEO_FORMATS, normalizeExtension, MIME_BY_EXT } from '../../shared/mediaFormats.js'
+export { ALL_MEDIA_FORMATS, normalizeExtension } from '../../shared/mediaFormats.js'
+import Busboy from 'busboy'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 
 // 上传来源枚举（uploadedByType 字段的合法取值）
 export const UPLOADED_BY_TYPES = Object.freeze([
@@ -33,33 +35,8 @@ export function normalizeUploadedByType(value) {
   return UPLOADED_BY_TYPES.includes(value) ? value : 'user'
 }
 
-export const MIME_BY_EXT = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  svg: 'image/svg+xml',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  apng: 'image/apng',
-  tiff: 'image/tiff',
-  tif: 'image/tiff',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime'
-}
-
 export function getExtension(filename = '') {
   return extname(filename).toLowerCase().replace('.', '')
-}
-
-export function normalizeExtension(ext = '') {
-  const normalized = String(ext).toLowerCase().trim().replace(/^\./, '')
-  if (normalized === 'jpeg') return 'jpg'
-  if (normalized === 'tif') return 'tiff'
-  return normalized
 }
 
 export function getMediaTypeByExtension(ext = '') {
@@ -97,7 +74,12 @@ export function sanitizeOriginalName(filename = '', fallbackExt = '') {
 
 export async function saveUploadedFile(buffer, filename) {
   const filepath = join(uploadsDir, filename)
-  await writeFile(filepath, buffer)
+  try {
+    await writeFile(filepath, buffer, { flag: 'wx' })
+  } catch (error) {
+    if (error.code !== 'EEXIST') deleteMediaFile(filename)
+    throw error
+  }
   return filepath
 }
 
@@ -130,7 +112,8 @@ export async function processImageWithConfig(buffer, fileExt, config = {}, minSi
 
   const fileSizeInKb = buffer.length / 1024
   const shouldProcess = config.enableCompression
-    && finalFormat !== 'gif'
+    && ['jpg', 'png', 'webp', 'avif', 'tiff'].includes(finalFormat)
+    && ((await sharp(buffer).metadata()).pages || 1) === 1
     && (minSizeKb === 0 || fileSizeInKb > minSizeKb)
 
   if (shouldProcess) {
@@ -150,27 +133,85 @@ export async function processImageWithConfig(buffer, fileExt, config = {}, minSi
   return { processedBuffer, finalFormat, isWebp }
 }
 
-export async function parseFormData(event) {
-  const formData = await readMultipartFormData(event)
+export async function probeVideo(filepath) {
+  try {
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2',
+      '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', filepath
+    ], { timeout: 5000, maxBuffer: 16384 })
+    const info = JSON.parse(stdout)
+    return { ...info.streams?.[0], duration: Number(info.format?.duration) || 0 }
+  } catch { return {} }
+}
 
-  if (!formData || formData.length === 0) {
-    return { file: null }
-  }
-
-  const fileField = formData.find(field => field.name === 'file' || field.name === 'image')
-
-  if (!fileField || !fileField.data) {
-    return { file: null }
-  }
-
-  return {
-    file: {
-      buffer: fileField.data,
-      originalFilename: fileField.filename || 'unknown',
-      mimetype: fileField.type,
-      size: fileField.data.length
+// 按字节限制 JSON 上传，包括没有 Content-Length 的请求。
+export async function readUploadJson(event, maxBytes = 128 * 1024) {
+  const req = event.node.req
+  const tooBig = () => createError({ statusCode: 413, message: '请求体超过限制，请使用表单上传文件' })
+  if (Number(req.headers['content-length']) > maxBytes) throw tooBig()
+  let size = 0
+  const chunks = []
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > maxBytes) {
+      req.resume()
+      throw tooBig()
     }
+    chunks.push(chunk)
   }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error()
+    return body
+  } catch {
+    throw createError({ statusCode: 400, message: '请提交 JSON 对象' })
+  }
+}
+
+// 按角色流式计数，仅缓存有效文件。超过大小、字段数或文件数时停止积累。
+export async function parseFormData(event, limit) {
+  const req = event.node.req
+  const maxBytes = Math.min(limit, 100 * 1024 * 1024)
+  const invalid = () => createError({ statusCode: 400, message: '请提交一个有效的媒体文件' })
+  const tooBig = () => createError({ statusCode: 413, message: '文件大小超过限制' })
+  if (Number(req.headers['content-length']) > maxBytes + 65536) throw tooBig()
+  let parser
+  try {
+    parser = Busboy({ headers: req.headers, defParamCharset: 'utf8',
+      limits: { files: 1, fields: 8, fieldSize: 4096, fileSize: maxBytes + 1 } })
+  } catch { throw invalid() }
+  return new Promise((resolve, reject) => {
+    let file, visibility, size = 0, received = 0, failure
+    const chunks = []
+    req.on('data', chunk => {
+      received += chunk.length
+      if (received > maxBytes + 65536) {
+        req.unpipe(parser)
+        req.resume()
+        reject(tooBig())
+      }
+    })
+    req.on('aborted', () => reject(invalid()))
+    parser.on('error', () => reject(invalid()))
+    parser.on('filesLimit', () => { failure = invalid() })
+    parser.on('fieldsLimit', () => { failure = invalid() })
+    parser.on('field', (key, value) => { if (key === 'visibility') visibility = value })
+    parser.on('file', (name, stream, info) => {
+      if (name !== 'file' && name !== 'image') failure = invalid()
+      file = { originalFilename: info.filename || '', mimetype: info.mimeType }
+      stream.on('error', () => reject(invalid()))
+      stream.on('limit', () => { failure = tooBig() })
+      stream.on('data', chunk => {
+        size += chunk.length
+        if (!failure) chunks.push(chunk)
+      })
+    })
+    parser.on('close', () => {
+      if (failure || !file || !size) reject(failure || invalid())
+      else resolve({ visibility, file: { ...file, size, buffer: Buffer.concat(chunks) } })
+    })
+    req.pipe(parser)
+  })
 }
 
 export function getMediaPath(filename) {

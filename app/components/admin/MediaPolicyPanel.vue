@@ -1,233 +1,101 @@
 <template>
-  <div class="card p-6">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">匿名上传配置 <span class="text-sm font-normal text-gray-500 dark:text-gray-400">- 匿名上传行为与内容安全</span></h2>
-
-    <form @submit.prevent="behavior.save" class="space-y-4">
-      <div class="p-4 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800/50 space-y-4">
-        <div class="flex items-center justify-between">
-          <div>
-            <label class="text-sm font-medium text-gray-700 dark:text-gray-300">允许匿名公开上传</label>
-            <p class="text-xs text-gray-500 dark:text-gray-400">关闭后，未登录用户会被前后端同时拒绝上传。</p>
-          </div>
-          <ToggleSwitch v-model="policy.form.allowAnonymousUpload" />
+  <section class="card p-6">
+    <div v-if="error" role="alert">{{ error }} <button class="btn-secondary" @click="load">重新加载</button></div>
+    <p v-else-if="!form">正在加载上传策略…</p>
+    <form v-else @submit.prevent="save" class="space-y-6">
+      <h2 class="text-lg font-semibold">全站上传策略</h2>
+      <fieldset class="space-y-3" :disabled="saving">
+        <legend>允许的格式</legend>
+        <div class="flex flex-wrap gap-3">
+          <label v-for="format in MEDIA_FORMATS" :key="format" class="uppercase">
+            <input type="checkbox" :value="format" v-model="form.allowedExtensions" /> {{ format }}
+          </label>
         </div>
-
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">允许上传的媒体扩展名</label>
-          <div class="flex flex-wrap gap-2">
-            <label
-              v-for="format in availableFormats"
-              :key="format"
-              class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer transition-colors"
-              :class="policy.form.allowedExtensions.includes(format)
-                ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
-                : 'border-gray-300 dark:border-gray-600 hover:border-gray-400'"
-            >
-              <input
-                type="checkbox"
-                :value="format"
-                v-model="policy.form.allowedExtensions"
-                class="sr-only"
-              />
-              <span class="text-sm uppercase">{{ format }}</span>
-            </label>
-          </div>
+        <p class="text-sm">JPG 包含 JPEG，TIFF 包含 TIF。每个文件最多 100 MB，反向代理可能另有限制。</p>
+        <div class="grid sm:grid-cols-3 gap-4">
+          <label v-for="(label, role) in roles" :key="role">{{ label }}上限 (MB)
+            <input class="input" type="number" min="1" max="100" required v-model.number="sizes[role]" />
+          </label>
         </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">匿名用户大小上限 (MB)</label>
-            <input type="number" v-model.number="anonymousMaxSizeMB" min="1" max="500" class="input" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">普通用户大小上限 (MB)</label>
-            <input type="number" v-model.number="userMaxSizeMB" min="1" max="500" class="input" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">管理员大小上限 (MB)</label>
-            <input type="number" v-model.number="adminMaxSizeMB" min="1" max="1024" class="input" />
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">登录用户默认可见性</label>
-          <select v-model="policy.form.defaultUserVisibility" class="input w-full max-w-xs">
-            <option value="private">默认私有</option>
-            <option value="public">默认公开</option>
+        <label class="block">网页登录后默认可见性
+          <select v-model="form.defaultUserVisibility" class="input">
+            <option value="private">仅本人及管理员</option><option value="public">所有访客</option>
           </select>
+        </label>
+        <label class="block"><input type="checkbox" v-model="form.processing.enableCompression" /> 开启全站图片压缩</label>
+        <div class="flex flex-wrap gap-4" v-if="form.processing.enableCompression">
+          <label>质量 <input type="number" class="input" min="1" max="100" required v-model.number="form.processing.quality" /></label>
+          <label>输出 <select class="input" v-model="form.processing.convertTo">
+            <option value="none">保持格式</option><option value="webp">WebP</option><option value="png">PNG</option>
+          </select></label>
+          <p class="text-sm">动画、图标、BMP 和 SVG 保留原文件。</p>
         </div>
-
-        <p class="text-xs text-orange-600 dark:text-orange-400">
-          ⚠️ 隐私提示：内容安全检测开启后，上传的图片会被发送到所配置的第三方检测服务（如 nsfwdet.com / elysiatools.com）。
-          涉及隐私的部署请关闭该功能或改用自建检测服务（nsfw_detector）。
-        </p>
-
-        <div>
-          <button type="button" class="btn-primary" :disabled="policy.saving.value" @click="policy.save">
-            {{ policy.saving.value ? '保存中...' : '保存媒体策略' }}
-          </button>
+        <h3 class="font-semibold pt-3">匿名权限与频率</h3>
+        <label class="block"><input type="checkbox" v-model="form.allowAnonymousUpload" /> 允许匿名公开上传</label>
+        <label class="block"><input type="checkbox" v-model="form.allowConcurrent" /> 允许同一 IP 同时匿名上传</label>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <label v-for="(label, key) in limits" :key="key">{{ label }}（次/IP/分钟）
+            <input class="input" type="number" min="1" max="1000" required v-model.number="form.limits[key]" />
+          </label>
         </div>
-      </div>
-
-      <div class="space-y-3">
-        <div class="flex items-center justify-between">
-          <div>
-            <label class="text-sm font-medium text-gray-700 dark:text-gray-300">开启压缩</label>
-            <p class="text-xs text-gray-500 dark:text-gray-400">压缩上传的图片（默认不转换格式）</p>
-          </div>
-          <ToggleSwitch v-model="behavior.form.enableCompression" />
+        <h3 class="font-semibold pt-3">内容审核</h3>
+        <p class="text-sm text-amber-600">开启后所有新图片（包括私有图片）都会送到所选服务。待审及失败项保持隐藏，可在统计页重审。</p>
+        <label class="block"><input type="checkbox" v-model="form.contentSafety.enabled" /> 启用图片审核</label>
+        <div v-if="form.contentSafety.enabled" class="space-y-2">
+          <select v-model="form.contentSafety.provider" class="input" aria-label="审核服务">
+            <option v-if="form.contentSafety.provider === 'elysiatools'" value="elysiatools" disabled>旧服务已下线，请重新选择</option>
+            <option value="nsfwdet">nsfwdet.com（需服务端配置）</option>
+            <option value="nsfw_detector">自建 nsfw_detector</option>
+          </select>
+          <label v-if="form.contentSafety.provider === 'nsfw_detector'" class="block">自建服务公网地址
+            <input class="input" type="url" required v-model="form.contentSafety.providers.nsfw_detector.apiUrl" />
+          </label>
+          <label><input type="checkbox" v-model="form.contentSafety.autoBlacklistIp" /> 违规时自动拉黑来源 IP</label>
         </div>
-
-        <div v-if="behavior.form.enableCompression" class="ml-4 space-y-3">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">压缩质量 ({{ behavior.form.compressionQuality }}%)</label>
-            <input
-              type="range"
-              v-model.number="behavior.form.compressionQuality"
-              min="10"
-              max="100"
-              step="5"
-              class="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer"
-            />
-          </div>
-
-          <div class="space-y-2">
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">转换格式（二选一，可都不选）</label>
-            <div class="flex items-center justify-between">
-              <div>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">转为 WebP</label>
-                <p class="text-xs text-gray-500 dark:text-gray-400">将图片转换为 WebP 格式（不可与转为 PNG 同时开启）</p>
-              </div>
-              <ToggleSwitch :model-value="behavior.form.convertToWebp" @update:model-value="toggleConvertFormat('webp')" />
-            </div>
-            <div class="flex items-center justify-between">
-              <div>
-                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">转为 PNG</label>
-                <p class="text-xs text-gray-500 dark:text-gray-400">将图片转换为 PNG 格式（不可与转为 WebP 同时开启）</p>
-              </div>
-              <ToggleSwitch :model-value="behavior.form.convertToPng" @update:model-value="toggleConvertFormat('png')" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">请求频率限制 (同一 IP 每分钟请求数)</label>
-        <input type="number" v-model.number="behavior.form.rateLimit" min="1" max="1000" class="input w-32" />
-      </div>
-
-      <div class="flex items-center justify-between">
-        <div>
-          <label class="text-sm font-medium text-gray-700 dark:text-gray-300">允许并发上传</label>
-          <p class="text-xs text-gray-500 dark:text-gray-400">关闭后同一 IP 只能串行上传</p>
-        </div>
-        <ToggleSwitch v-model="behavior.form.allowConcurrent" />
-      </div>
-
-      <div class="pt-4">
-        <button type="submit" class="btn-primary" :disabled="behavior.saving.value">
-          {{ behavior.saving.value ? '保存中...' : '保存配置' }}
-        </button>
-      </div>
+        <button class="btn-primary block mt-4" type="submit">{{ saving ? '保存中…' : '保存上传策略' }}</button>
+      </fieldset>
     </form>
-  </div>
+  </section>
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
-import { useSettingsStore } from '~/stores/settings'
-
-// 「匿名与安全」面板：媒体策略（mediaConfig）+ 匿名上传行为（publicApiConfig）
-const settingsStore = useSettingsStore()
-
+import { useAuthStore } from '~/stores/auth'
+import { useToastStore } from '~/stores/toast'
 import { MEDIA_FORMATS } from '../../../shared/mediaFormats.js'
-const availableFormats = [...MEDIA_FORMATS]
-
-// 内容安全默认值（密钥一律来自服务端环境变量，前端不持有）
-const defaultContentSafetyConfig = {
-  enabled: false,
-  provider: 'elysiatools',
-  autoBlacklistIp: false,
-  providers: {
-    nsfwdet: {
-      name: 'NSFW Detector',
-      apiUrl: 'https://nsfwdet.com/api/v1/detect-nsfw',
-      apiKey: '',
-      threshold: 0.5
-    },
-    elysiatools: {
-      name: 'Elysia Tools',
-      apiUrl: 'https://elysiatools.com/zh/api/tools/nsfw-image-detector'
-    },
-    nsfw_detector: {
-      name: 'nsfw_detector',
-      apiUrl: '',
-      apiKey: '',
-      threshold: 0.8
-    }
-  }
+const auth = useAuthStore()
+const toast = useToastStore()
+const form = ref(null)
+const sizes = reactive({})
+const saving = ref(false)
+const error = ref('')
+const roles = { anonymous: '访客', user: '普通用户', admin: '管理员' }
+const limits = { anonymousPerMin: '访客', authenticatedPerMin: '登录上传', urlImportPerMin: 'URL 导入', loginPerMin: '登录' }
+function populate(data) {
+  data.contentSafety.providers.nsfw_detector ||= { apiUrl: '', threshold: 0.8 }
+  for (const key in roles) sizes[key] = data.sizeLimits[key] / 1048576
+  form.value = data
 }
-
-const policy = useConfigForm({
-  defaults: {
-    allowAnonymousUpload: false,
-    allowedExtensions: [...availableFormats],
-    anonymousMaxFileSize: 10 * 1024 * 1024,
-    userMaxFileSize: 50 * 1024 * 1024,
-    adminMaxFileSize: 100 * 1024 * 1024,
-    defaultUserVisibility: 'private'
-  },
-  fetcher: async () => (await settingsStore.fetchMediaConfig(), settingsStore.mediaConfig),
-  saver: (form) => settingsStore.saveMediaConfig(form),
-  successMessage: '媒体策略已保存',
-  afterLoad: (form) => {
-    if (!Array.isArray(form.allowedExtensions) || form.allowedExtensions.length === 0) {
-      form.allowedExtensions = [...availableFormats]
-    }
-  }
-})
-
-const behavior = useConfigForm({
-  defaults: {
-    enableCompression: false,
-    compressionQuality: 80,
-    convertToWebp: false,
-    convertToPng: false,
-    rateLimit: 10,
-    allowConcurrent: false,
-    contentSafety: structuredClone(defaultContentSafetyConfig)
-  },
-  fetcher: async () => {
-    await settingsStore.fetchPublicApiConfig()
-    const merged = { ...settingsStore.publicApiConfig }
-    if (!merged.contentSafety) {
-      merged.contentSafety = structuredClone(defaultContentSafetyConfig)
-    }
-    return merged
-  },
-  saver: (form) => settingsStore.savePublicApiConfig(form),
-  successMessage: '公共上传配置已保存'
-})
-
-
-const anonymousMaxSizeMB = computed({
-  get: () => Math.round(policy.form.anonymousMaxFileSize / (1024 * 1024)),
-  set: (val) => { policy.form.anonymousMaxFileSize = val * 1024 * 1024 }
-})
-const userMaxSizeMB = computed({
-  get: () => Math.round(policy.form.userMaxFileSize / (1024 * 1024)),
-  set: (val) => { policy.form.userMaxFileSize = val * 1024 * 1024 }
-})
-const adminMaxSizeMB = computed({
-  get: () => Math.round(policy.form.adminMaxFileSize / (1024 * 1024)),
-  set: (val) => { policy.form.adminMaxFileSize = val * 1024 * 1024 }
-})
-
-// 转换格式开关（匿名上传配置与登录上传配置共享同一 composable——N1：此前漏接此组件）
-const { toggleConvertFormat } = useConvertToggle(behavior.form)
-
-onMounted(() => {
-  policy.load()
-  behavior.load()
-})
+async function load() {
+  error.value = ''
+  form.value = null
+  try {
+    const res = await $fetch('/api/upload-policy', { headers: auth.authHeader })
+    populate(res.data)
+  } catch { error.value = '上传策略加载失败，已阻止保存' }
+}
+async function save() {
+  if (saving.value || !form.value) return
+  if (!form.value.allowedExtensions.length) return toast.error('请至少选择一种格式')
+  saving.value = true
+  try {
+    for (const key in roles) form.value.sizeLimits[key] = sizes[key] * 1048576
+    const res = await $fetch('/api/upload-policy', { method: 'PUT', body: form.value, headers: auth.authHeader })
+    populate(res.data)
+    toast.success('上传策略已保存')
+  } catch (e) {
+    if (e.statusCode === 409) error.value = '上传策略已在别处修改'
+    toast.error(e.data?.message || '保存失败')
+  } finally { saving.value = false }
+}
+onMounted(load)
 </script>

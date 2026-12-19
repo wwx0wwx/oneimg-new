@@ -1,4 +1,3 @@
-import db from './db.js'
 import { verifyToken, extractToken } from './jwt.js'
 
 export const USER_ROLES = {

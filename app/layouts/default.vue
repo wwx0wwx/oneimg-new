@@ -40,76 +40,77 @@
             <span class="text-lg sm:text-xl font-bold text-gray-900 dark:text-white whitespace-nowrap">{{ appName }}</span>
           </NuxtLink>
 
-          <!-- 右侧：导航菜单 - 移动端可横向滚动 -->
-          <nav class="flex items-center gap-0.5 sm:gap-2 overflow-x-auto scrollbar-hide">
+          <!-- 右侧：导航菜单 - 移动端使用展开式菜单 -->
+          <button class="sm:hidden btn-secondary" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">菜单</button>
+          <nav :class="menuOpen ? 'flex' : 'hidden'" class="absolute top-16 inset-x-0 flex-wrap p-3 bg-white dark:bg-gray-900 sm:bg-transparent sm:dark:bg-transparent sm:p-0 sm:static sm:flex items-center gap-2" @click="menuOpen = false">
             <!-- 首页 -->
             <NuxtLink
               to="/"
-              class="nav-link nav-link-icon sm:nav-link-text"
+              class="nav-link nav-link-text"
               :class="{ 'nav-link-active': route.path === '/' }"
               title="首页"
             >
               <Icon name="heroicons:home" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">首页</span>
+              <span class="inline">首页</span>
             </NuxtLink>
 
             <!-- API（仅管理员） -->
             <NuxtLink
               v-if="authStore.isAdmin"
               to="/api"
-              class="nav-link nav-link-icon sm:nav-link-text"
+              class="nav-link nav-link-text"
               :class="{ 'nav-link-active': route.path === '/api' }"
               title="API"
             >
               <Icon name="heroicons:code-bracket" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">API</span>
+              <span class="inline">API</span>
             </NuxtLink>
 
             <!-- 设置 -->
             <NuxtLink
               v-if="authStore.isAuthenticated"
               to="/settings"
-              class="nav-link nav-link-icon sm:nav-link-text"
+              class="nav-link nav-link-text"
               :class="{ 'nav-link-active': route.path === '/settings' }"
               title="设置"
             >
               <Icon name="heroicons:cog-6-tooth" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">设置</span>
+              <span class="inline">设置</span>
             </NuxtLink>
 
             <!-- 统计（仅管理员） -->
             <NuxtLink
               v-if="authStore.isAdmin"
               to="/stats"
-              class="nav-link nav-link-icon sm:nav-link-text"
+              class="nav-link nav-link-text"
               :class="{ 'nav-link-active': route.path === '/stats' }"
               title="统计"
             >
               <Icon name="heroicons:chart-bar" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">统计</span>
+              <span class="inline">统计</span>
             </NuxtLink>
 
             <!-- 通知（仅管理员） -->
             <NuxtLink
               v-if="authStore.isAdmin"
               to="/notification"
-              class="nav-link nav-link-icon sm:nav-link-text"
+              class="nav-link nav-link-text"
               :class="{ 'nav-link-active': route.path === '/notification' }"
               title="通知"
             >
               <Icon name="heroicons:bell" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">通知</span>
+              <span class="inline">通知</span>
             </NuxtLink>
 
             <!-- 关于 -->
             <NuxtLink
               to="/about"
-              class="nav-link nav-link-icon sm:nav-link-text"
+              class="nav-link nav-link-text"
               :class="{ 'nav-link-active': route.path === '/about' }"
               title="关于"
             >
               <Icon name="heroicons:information-circle" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">关于</span>
+              <span class="inline">关于</span>
             </NuxtLink>
 
             <!-- 分隔线 -->
@@ -119,21 +120,21 @@
             <button
               v-if="authStore.isAuthenticated"
               @click="handleLogout"
-              class="nav-link nav-link-icon sm:nav-link-text text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
-              title="登出"
+              class="nav-link nav-link-text text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
+              title="仅退出本机"
             >
               <Icon name="heroicons:arrow-right-on-rectangle" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">登出</span>
+              <span class="inline">登出</span>
             </button>
             <NuxtLink
               v-else
               to="/login"
-              class="nav-link nav-link-icon sm:nav-link-text !text-primary-600 dark:!text-primary-400"
+              class="nav-link nav-link-text !text-primary-600 dark:!text-primary-400"
               :class="{ 'nav-link-active': route.path === '/login' }"
               title="登录"
             >
               <Icon name="heroicons:arrow-left-on-rectangle" class="w-5 h-5 flex-shrink-0" />
-              <span class="hidden sm:inline">登录</span>
+              <span class="inline">登录</span>
             </NuxtLink>
 
             <!-- 暗黑模式切换 -->
@@ -162,6 +163,7 @@ import { useToastStore } from '~/stores/toast'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const menuOpen = ref(false)
 const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
 
@@ -220,7 +222,7 @@ onMounted(async () => {
   }
 
   // 获取完整应用设置（如果已登录）
-  if (authStore.isAuthenticated) {
+  if (authStore.isAdmin) {
     await settingsStore.fetchAppSettings()
   }
 
@@ -233,8 +235,9 @@ onMounted(async () => {
 
 // 登出处理
 async function handleLogout() {
+  await $fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
   authStore.logout()
-  toastStore.success('已退出登录')
+  toastStore.success('已退出本机登录')
   router.push('/')
 }
 </script>
@@ -250,10 +253,8 @@ async function handleLogout() {
 }
 
 /* 桌面端文字样式 */
-@screen sm {
-  .nav-link-text {
+ .nav-link-text {
     @apply px-3 py-2;
-  }
 }
 
 .nav-link-active {

@@ -1,4 +1,5 @@
-import db from '../../utils/db.js'
+import { importUrls } from '../../../shared/importEvents.js'
+import { readUploadJson } from '../../utils/media.js'
 import { getClientIP } from '../../utils/mediaService.js'
 import { importMediaFromUrl, MAX_URL_IMPORT_BATCH } from '../../utils/urlImport.js'
 import { getUploadPolicy, processingToFlat } from '../../utils/uploadPolicy.js'
@@ -36,14 +37,15 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 403, message: '您的 IP 已被禁止上传' })
     }
 
-    const body = await readBody(event)
+    const body = await readUploadJson(event)
     const { urls } = body
 
     if (!urls || !Array.isArray(urls) || urls.length === 0) {
       throw createError({ statusCode: 400, message: '请提供媒体 URL 列表' })
     }
 
-    const validUrls = [...new Set(urls.map(u => u.trim()).filter(u => u.length > 0))]
+    if (urls.some(u => typeof u !== 'string')) throw createError({ statusCode: 400, message: 'URL 必须是字符串' })
+    const validUrls = importUrls(urls.join('\n'))
     if (validUrls.length === 0) {
       throw createError({ statusCode: 400, message: '请提供有效的媒体 URL' })
     }
@@ -54,7 +56,7 @@ export default defineEventHandler(async (event) => {
 
     // 统一读取 uploadPolicy（新单一事实源）
     const uploadConfig = processingToFlat(policy.processing)
-    const mediaConfig = policy
+    const mediaConfig = { defaultUserVisibility: body.visibility === 'public' ? 'public' : 'private' }
     const moderationEnabled = policy.contentSafety?.enabled === true
 
     setHeader(event, 'Content-Type', 'text/event-stream')

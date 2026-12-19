@@ -54,7 +54,7 @@
       <video
         v-if="isVideo && mediaSrc.src.value"
         :src="mediaSrc.src.value"
-        :poster="image.poster || image.coverUrl || ''"
+        :poster="image.poster || undefined"
         class="absolute inset-0 w-full h-full object-cover transition-all duration-500 ease-out group-hover:scale-105"
         :class="imageLoaded ? 'opacity-100' : 'opacity-0'"
         preload="metadata"
@@ -85,7 +85,7 @@
 
       <!-- 加载失败 - 显示裂开的图片图标 -->
       <div
-        v-if="imageError"
+        v-if="imageError || mediaSrc.error.value"
         class="absolute inset-0 bg-gray-200 dark:bg-gray-700 flex flex-col items-center justify-center gap-2"
       >
         <Icon name="heroicons:photo" class="w-12 h-12 text-gray-400 dark:text-gray-500" />
@@ -102,7 +102,7 @@
         {{ image.originalName || image.filename }}
       </div>
       <div class="text-white/70 text-xs mt-1">
-        {{ image.width }}×{{ image.height }} · {{ formatFileSize(image.size) }}
+        <span v-if="image.width && image.height">{{ image.width }}×{{ image.height }} · </span>{{ formatFileSize(image.size) }}
       </div>
     </div>
 
@@ -115,8 +115,11 @@
       ]"
     >
       <Icon v-if="isVideo" name="heroicons:play" class="w-3 h-3" />
-      {{ isVideo ? (image.format || 'video').toUpperCase() : (image.isWebp ? 'WebP' : (image.format || 'IMG').toUpperCase()) }}
+      {{ ['pending', 'failed'].includes(image.moderationStatus) ? '待审核' : (image.visibility === 'private' ? '私有' : '公开') }} · {{ isVideo ? (image.format || 'video').toUpperCase() : (image.isWebp ? 'WebP' : (image.format || 'IMG').toUpperCase()) }}
     </div>
+
+    <button class="absolute z-10 bottom-2 right-2 px-2 rounded bg-black/60 text-white" aria-label="更多操作"
+      @click.stop="handleContextMenu">•••</button>
 
     <!-- 审核状态指示器 (管理员可见) -->
     <div

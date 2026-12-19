@@ -17,40 +17,17 @@ export async function api(path, { method = 'GET', token, body, form, headers = {
   return { status: res.status, json, res }
 }
 
-// 登录限速为每 IP 5 次/分钟：e2e 按用户缓存 token（持久化到临时文件，
-// node --test 的每个测试文件是独立进程，内存缓存无法跨文件共享）
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
-const CACHE_FILE = `/tmp/oneimg-e2e-tokens-${createHash('md5').update(BASE).digest('hex').slice(0, 8)}.json`
-
-function loadCache() {
-  try { return existsSync(CACHE_FILE) ? JSON.parse(readFileSync(CACHE_FILE, 'utf8')) : {} } catch { return {} }
-}
-function saveCacheEntry(key, token) {
-  try {
-    const cache = loadCache()
-    cache[key] = token
-    writeFileSync(CACHE_FILE, JSON.stringify(cache))
-  } catch {}
-}
-
+// 每个套件有独立进程、实例和数据目录。凭据只在内存中缓存。
+const sessions = new Map()
 export async function login(username = 'oneimg-admin', password = ADMIN_PW) {
-  const key = `${username}:${password}`
-  const cached = loadCache()[key]
-  if (cached) return cached
+  if (sessions.has(username)) return sessions.get(username)
   const { json } = await api('/api/auth/login', { method: 'POST', body: { username, password } })
-  if (!json?.data?.token) throw new Error('登录失败: ' + JSON.stringify(json))
-  saveCacheEntry(key, json.data.token)
+  if (!json?.data?.token) throw Error('临时账号登录失败')
+  sessions.set(username, json.data.token)
   return json.data.token
 }
 
-// 按扩展名推断 MIME（multipart 中无 type 的 Blob 会带出错误的 part Content-Type）
-const MIME_BY_EXT = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
-  webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', bmp: 'image/bmp',
-  ico: 'image/x-icon', apng: 'image/apng', tiff: 'image/tiff',
-  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime'
-}
+import { MIME_BY_EXT } from '../../shared/mediaFormats.js'
 
 export async function uploadFile(token, filePath, { field = 'file', mime, filename } = {}) {
   const fd = new FormData()

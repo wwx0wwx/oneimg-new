@@ -9,7 +9,7 @@
           <div>
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white">启用通知</h2>
             <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              开启后，系统将在特定事件发生时发送通知
+              开启后，所选渠道可能收到上传内容（含私有图片）和用户信息，请核对接收方。
             </p>
           </div>
           <ToggleSwitch v-model="config.enabled" />
@@ -96,12 +96,12 @@
             </label>
             <input
               v-model="config.webhook.url"
-              type="url"
+              :type="config.webhook.url === '****' ? 'text' : 'url'"
               class="input"
               placeholder="https://example.com/webhook"
             />
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              接收通知的 Webhook 地址
+              保存后地址和请求头值显示为掩码。更改接收地址时请重新填写请求头。
             </p>
           </div>
 
@@ -381,7 +381,7 @@
           type="button"
           @click="saveConfig"
           class="btn-primary"
-          :disabled="saving || loading"
+          :disabled="saving || loading || !loaded"
         >
           {{ saving ? '保存中...' : '保存设置' }}
         </button>
@@ -391,7 +391,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, onMounted, watch } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useToastStore } from '~/stores/toast'
 
@@ -465,6 +465,7 @@ const templateVars = {
 }
 
 // 加载状态
+const loaded = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const testing = ref('')
@@ -472,12 +473,14 @@ const testing = ref('')
 // 获取配置
 async function fetchConfig() {
   loading.value = true
+  loaded.value = false
   try {
     const response = await $fetch('/api/notification', {
       headers: authStore.authHeader
     })
 
     if (response.success) {
+      loaded.value = true
       Object.assign(config, response.data)
       // 同步 headers 到 JSON 字符串
       headersJson.value = JSON.stringify(config.webhook.headers || {}, null, 2)
@@ -492,6 +495,7 @@ async function fetchConfig() {
 
 // 保存配置
 async function saveConfig() {
+  if (!loaded.value || saving.value) return
   // 验证 headers JSON
   try {
     config.webhook.headers = JSON.parse(headersJson.value || '{}')
@@ -509,6 +513,8 @@ async function saveConfig() {
     })
 
     if (response.success) {
+      Object.assign(config, response.data)
+      headersJson.value = JSON.stringify(config.webhook.headers, null, 2)
       toastStore.success('通知配置已保存')
     } else {
       toastStore.error(response.message || '保存失败')

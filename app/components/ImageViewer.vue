@@ -44,7 +44,7 @@
             @click="copyLink"
           >
             <Icon name="heroicons:clipboard-document" class="w-4 h-4" />
-            <span class="hidden sm:inline">复制链接</span>
+            <span class="hidden sm:inline">{{ props.media?.visibility === 'private' ? '复制登录查看页' : '复制链接' }}</span>
           </button>
         </div>
 
@@ -62,7 +62,9 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { useToastStore } from '~/stores/toast'
+import { computed } from 'vue'
+import { formatMediaLink } from '../../shared/mediaLinks.js'
 import { copyToClipboard } from '~/utils/clipboard'
 const props = defineProps({
   visible: {
@@ -102,38 +104,19 @@ const emit = defineEmits(['close'])
 const mediaSrc = useMediaSrc(() => props.media || { url: props.src })
 const resolvedSrc = computed(() => (props.media ? mediaSrc.src.value : props.src))
 
-function copyLink() {
-  const url = props.media?.url || props.src || ''
-  if (!url) return
-  const full = typeof window !== 'undefined' ? window.location.origin + url : url
-  copyToClipboard(full).then(() => {
-    // 轻量反馈：图标闪换为勾
-    const btn = document.querySelector('[title="复制链接"]')
-    if (btn) {
-      const icon = btn.querySelector('.iconify, svg')
-      if (icon) {
-        const orig = icon.className
-        icon.className = orig + ' text-green-400'
-        setTimeout(() => { icon.className = orig }, 1000)
-      }
-    }
-  }).catch(() => {})
+const toast = useToastStore()
+async function copyLink() {
+  const item = props.media
+  const url = item ? formatMediaLink(item, 'direct', window.location.origin) : props.src
+  try {
+    await copyToClipboard(url)
+    toast.success(item?.visibility === 'private' ? '已复制，仅本人及管理员登录后可查看' : '链接已复制')
+  } catch { toast.error('复制失败') }
 }
-
-const close = () => {
-  emit('close')
+const close = () => emit('close')
+function handleEsc(e) {
+  if (e.key === 'Escape' && props.visible) close()
 }
-
-// ESC 键关闭
-onMounted(() => {
-  const handleEsc = (e) => {
-    if (e.key === 'Escape' && props.visible) {
-      close()
-    }
-  }
-  window.addEventListener('keydown', handleEsc)
-  onUnmounted(() => {
-    window.removeEventListener('keydown', handleEsc)
-  })
-})
+onMounted(() => window.addEventListener('keydown', handleEsc))
+onUnmounted(() => window.removeEventListener('keydown', handleEsc))
 </script>

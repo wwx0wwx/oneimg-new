@@ -43,6 +43,7 @@
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">创建于 {{ formatDateTime(user.createdAt) }}</p>
         </div>
+        <button v-if="user.role === 'user'" class="btn-secondary text-sm ml-auto" @click="editUser(user)">编辑</button>
         <button
           class="btn-secondary text-sm"
           :disabled="(user.role === 'admin' && user.id === authStore.user?.id) || updatingUserId === user.id"
@@ -52,6 +53,11 @@
         </button>
       </div>
     </div>
+    <Modal :visible="!!editing" title="编辑普通用户" @close="editing = null" @confirm="saveUser">
+      <label>用户名<input class="input" v-model="editName" /></label>
+      <label>重置密码（不修改请留空）<input class="input" type="password" v-model="editPassword" autocomplete="new-password" /></label>
+      <p class="text-sm">改名或重置后需重新登录。</p>
+    </Modal>
   </div>
 </template>
 
@@ -73,6 +79,26 @@ const creatingUser = ref(false)
 const updatingUserId = ref('')
 const userForm = reactive({ username: '', password: '' })
 
+const editing = ref(null)
+const editName = ref('')
+const editPassword = ref('')
+function editUser(user) {
+  editing.value = user
+  editName.value = user.username
+  editPassword.value = ''
+}
+async function saveUser() {
+  const patch = {}
+  if (editName.value.trim() !== editing.value.username) patch.username = editName.value.trim()
+  if (editPassword.value) patch.password = editPassword.value
+  const result = await settingsStore.updateUser(editing.value.id, patch)
+  if (!result.success) return toastStore.error(result.message)
+  editing.value = null
+  editPassword.value = ''
+  toastStore.success('用户已更新')
+  await loadUsers()
+}
+
 async function loadUsers() {
   users.value = await settingsStore.fetchUsers()
 }
@@ -87,7 +113,7 @@ async function createUser() {
   try {
     const result = await settingsStore.createUser({
       username: userForm.username.trim(),
-      password: userForm.password.trim()
+      password: userForm.password
     })
 
     if (result.success) {

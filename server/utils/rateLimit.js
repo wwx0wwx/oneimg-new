@@ -16,17 +16,8 @@ export async function checkRateLimit(type, identifier, opts = {}) {
   let rateLimit = opts.limit
 
   if (!Number.isFinite(rateLimit) || rateLimit <= 0) {
-    // 兜底读 uploadPolicy（新键）；未迁移部署回落旧配置键
-    const policyDoc = await db.settings.findOne({ key: 'uploadPolicy' })
-    if (policyDoc?.value?.limits) {
-      rateLimit = type === 'public'
-        ? policyDoc.value.limits.anonymousPerMin
-        : policyDoc.value.limits.authenticatedPerMin
-    } else {
-      const configKey = type === 'public' ? 'publicApiConfig' : 'privateApiConfig'
-      const config = await db.settings.findOne({ key: configKey })
-      rateLimit = config?.value?.rateLimit
-    }
+    const policy = await db.settings.findOne({ key: 'uploadPolicy' })
+    rateLimit = policy?.value?.limits?.[type === 'public' ? 'anonymousPerMin' : 'authenticatedPerMin']
   }
 
   if (!rateLimit || rateLimit <= 0) {
@@ -66,11 +57,7 @@ export function checkPrivateRateLimit(identifier, rateLimit) {
 // 公共上传串行/并发控制：allowConcurrent=false 时同一 IP 同时只允许一个上传。
 // （历史版本另有 privateApiConfig.maxConcurrent 私有并发控制，从未被接线，
 //  v1.3.2 已连同配置字段一并移除，避免"可配置但不生效"的误导。）
-export async function checkPublicConcurrency(identifier) {
-  const config = await db.settings.findOne({ key: 'publicApiConfig' })
-  if (!config?.value || config.value.allowConcurrent !== false) {
-    return { allowed: true }
-  }
+export function checkPublicConcurrency(identifier) {
   const key = `public:${identifier}`
   if (uploadingClients.has(key)) {
     return { allowed: false, message: '请等待上一项媒体上传完成' }

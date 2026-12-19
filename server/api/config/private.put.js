@@ -1,5 +1,5 @@
 import { requireAdmin } from '../../utils/auth.js'
-import { getUploadPolicy, saveUploadPolicy } from '../../utils/uploadPolicy.js'
+import { getUploadPolicy, saveUploadPolicy, mergeProcessing } from '../../utils/uploadPolicy.js'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -10,11 +10,7 @@ export default defineEventHandler(async (event) => {
     // 入参保持历史形状；maxFileSize/showOnHomepage 为已移除的死字段，静默忽略
     const next = {
       ...policy,
-      processing: {
-        enableCompression: body.enableCompression === true,
-        quality: Number(body.compressionQuality) > 0 ? Number(body.compressionQuality) : policy.processing.quality,
-        convertTo: (body.convertToPng === true) ? 'png' : (body.convertToWebp === true ? 'webp' : 'none')
-      },
+      processing: mergeProcessing(policy.processing, body),
       limits: {
         ...policy.limits,
         authenticatedPerMin: Number(body.rateLimit) > 0 ? Math.round(Number(body.rateLimit)) : policy.limits.authenticatedPerMin

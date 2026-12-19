@@ -67,7 +67,7 @@ const applyThemeChange = (newDarkState) => {
   localStorage.setItem('oneimg-theme', newDarkState ? 'dark' : 'light')
 }
 
-const toggle = async (event) => {
+const toggle = async () => {
   // 防止未初始化时的点击
   if (!isInitialized.value) return
 

@@ -2,8 +2,8 @@
  * 通知配置管理：默认值、读取（含解密）、保存（含加密）、脱敏展示。
  * 通知模块中唯一接触 secretBox（加解密）的文件。
  */
-import db from '../db.js'
-import { encryptSecret, decryptSecret, maskSecret } from '../secretBox.js'
+import db from '../utils/db.js'
+import { encryptSecret, decryptSecret, maskSecret, isMaskedSecret } from '../utils/secretBox.js'
 
 // 通知类型枚举
 export const NOTIFICATION_TYPES = {
@@ -84,6 +84,10 @@ export async function getNotificationConfig() {
       decrypted.telegram.token = await decryptSecret(decrypted.telegram.token || '')
       decrypted.email.pass = await decryptSecret(decrypted.email.pass || '')
       decrypted.serverchan.sendKey = await decryptSecret(decrypted.serverchan.sendKey || '')
+      if (decrypted.webhook?.encrypted) {
+        const { encrypted, ...fields } = decrypted.webhook
+        decrypted.webhook = { ...fields, ...JSON.parse(await decryptSecret(encrypted)) }
+      }
       configDoc.value = decrypted
       return {
         ...defaultConfig,
@@ -112,8 +116,7 @@ export async function getNotificationConfig() {
     }
     return getDefaultNotificationConfig()
   } catch (error) {
-    console.error('[Notification] 获取配置失败:', error)
-    return getDefaultNotificationConfig()
+    throw new Error('读取通知配置失败', { cause: error })
   }
 }
 
@@ -129,6 +132,8 @@ export async function saveNotificationConfig(config) {
     encrypted.telegram.token = await encryptSecret(encrypted.telegram.token || '')
     encrypted.email.pass = await encryptSecret(encrypted.email.pass || '')
     encrypted.serverchan.sendKey = await encryptSecret(encrypted.serverchan.sendKey || '')
+    const { url, headers, ...publicFields } = encrypted.webhook
+    encrypted.webhook = { ...publicFields, encrypted: await encryptSecret(JSON.stringify({ url, headers })) }
     config = encrypted
     await db.settings.update(
       { key: 'notificationConfig' },
@@ -154,8 +159,28 @@ export async function getNotificationConfigMasked() {
   const config = await getNotificationConfig()
   return {
     ...config,
+    webhook: {
+      ...config.webhook,
+      url: config.webhook.url ? '****' : '',
+      headers: Object.fromEntries(Object.keys(config.webhook.headers || {}).map(k => [k, '****']))
+    },
     telegram: { ...config.telegram, token: maskSecret(config.telegram.token) },
     email: { ...config.email, pass: maskSecret(config.email.pass) },
     serverchan: { ...config.serverchan, sendKey: maskSecret(config.serverchan.sendKey) }
   }
+}
+
+export function resolveWebhook(input = {}, stored) {
+  const url = isMaskedSecret(input.url) ? stored.url : input.url ?? stored.url
+  if (url !== stored.url && input.headers === undefined && Object.keys(stored.headers || {}).length) {
+    throw createError({ statusCode: 400, message: '修改目标后请重新填写请求头' })
+  }
+  const headers = Object.fromEntries(Object.entries(input.headers ?? stored.headers ?? {}).map(([key, value]) => {
+    if (!isMaskedSecret(value)) return [key, value]
+    if (url !== stored.url || !Object.hasOwn(stored.headers, key)) {
+      throw createError({ statusCode: 400, message: '修改目标后请重新填写请求头' })
+    }
+    return [key, stored.headers[key]]
+  }))
+  return { ...stored, ...input, url, headers }
 }

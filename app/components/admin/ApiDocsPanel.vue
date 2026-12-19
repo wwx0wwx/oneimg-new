@@ -28,11 +28,12 @@
             <span class="px-1.5 py-0.5 text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 rounded">POST</span>
             <code class="text-sm text-gray-700 dark:text-gray-300 font-mono truncate">{{ baseUrl }}/api/upload/private</code>
           </div>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">私有上传 - 需要 <code class="text-purple-600 dark:text-purple-400">X-API-Key</code> 请求头</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">默认私有，仅本人和管理员可见。需要 <code class="text-purple-600 dark:text-purple-400">X-API-Key</code> 请求头</p>
         </div>
       </div>
     </div>
 
+    <p class="my-4 text-sm">以 multipart/form-data 提交单个 file 字段。认证上传可显式提交 visibility（private 或 public），公开后所有访客可读。私有文件请分享登录查看页 viewUrl，私有原始地址 fullUrl 需要认证。匿名上传始终公开，需先启用。</p>
     <div>
       <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">响应格式</h4>
       <div class="relative">
@@ -64,7 +65,8 @@ const responseExample = computed(() => `{
   "data": {
     "id": "media-id",
     "uuid": "media-uuid",
-    "url": "${baseUrl.value}/i/media-uuid.mp4",
+    "url": "/i/media-uuid.mp4",
+    "viewUrl": "${baseUrl.value}/view/media-uuid",
     "fullUrl": "${baseUrl.value}/i/media-uuid.mp4",
     "filename": "media-uuid.mp4",
     "originalName": "demo.mp4",

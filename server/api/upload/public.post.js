@@ -1,4 +1,3 @@
-import db from '../../utils/db.js'
 import { getClientIP } from '../../utils/mediaService.js'
 import { parseFormData } from '../../utils/media.js'
 import {
@@ -7,10 +6,10 @@ import {
   acquirePublicConcurrency,
   releasePublicConcurrency
 } from '../../utils/rateLimit.js'
-import { sendUploadNotification } from '../../utils/notification/index.js'
+import { sendUploadNotification } from '../../notification/index.js'
 import { assertAnonymousUploadAllowed, createMediaRecord, validateMediaByConfig } from '../../utils/mediaService.js'
 import { USER_ROLES } from '../../utils/auth.js'
-import { getUploadPolicy, processingToFlat } from '../../utils/uploadPolicy.js'
+import { processingToFlat } from '../../utils/uploadPolicy.js'
 
 export default defineEventHandler(async (event) => {
   const clientIP = getClientIP(event)
@@ -31,7 +30,7 @@ export default defineEventHandler(async (event) => {
     }
 
     if (!policy.allowConcurrent) {
-      const concurrencyResult = await checkPublicConcurrency(clientIP)
+      const concurrencyResult = checkPublicConcurrency(clientIP)
       if (!concurrencyResult.allowed) {
         throw createError({ statusCode: 429, message: '请等待上一项媒体上传完成' })
       }
@@ -39,7 +38,7 @@ export default defineEventHandler(async (event) => {
       concurrencyAcquired = true
     }
 
-    const { file } = await parseFormData(event)
+    const { file } = await parseFormData(event, policy.sizeLimits.anonymous)
     if (!file) {
       throw createError({ statusCode: 400, message: '请选择要上传的媒体文件' })
     }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { api, login, uploadFile, makePng } from './helpers.mjs'
 import { writeFileSync, mkdirSync } from 'node:fs'
 
-const TMP = '/tmp/oneimg-e2e-fixtures'
+const TMP = process.env.E2E_FIXTURES
 mkdirSync(TMP, { recursive: true })
 
 test('安全: SSRF 向量全部拦截', async () => {

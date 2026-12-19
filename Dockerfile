@@ -1,5 +1,5 @@
 # 构建阶段
-FROM node:20-alpine AS builder
+FROM node:22.24.0-alpine AS builder
 
 # 安装 pnpm（固定版本，保证构建可复现）
 RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
@@ -20,7 +20,7 @@ COPY . .
 RUN pnpm build
 
 # 生产阶段
-FROM node:20-alpine AS production
+FROM node:22.24.0-alpine AS production
 
 # 设置工作目录
 WORKDIR /app
@@ -39,6 +39,8 @@ ENV PORT=8888
 # 健康检查（与 docker-compose.yml 的 PORT 保持一致）
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8888/api/settings/public || exit 1
+
+RUN apk add --no-cache ffmpeg && mkdir -p /app/db /app/uploads && chown node:node /app/db /app/uploads
 
 # 非特权用户运行
 USER node

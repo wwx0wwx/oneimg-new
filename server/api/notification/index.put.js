@@ -1,6 +1,7 @@
 import { requireAdmin } from '../../utils/auth.js'
-import { saveNotificationConfig, getNotificationConfig, NOTIFICATION_TYPES, NOTIFICATION_METHODS } from '../../utils/notification/index.js'
-import { isMaskedSecret, maskSecret } from '../../utils/secretBox.js'
+import { saveNotificationConfig, getNotificationConfig, NOTIFICATION_TYPES, NOTIFICATION_METHODS } from '../../notification/index.js'
+import { getNotificationConfigMasked, resolveWebhook } from '../../notification/config.js'
+import { isMaskedSecret } from '../../utils/secretBox.js'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -19,7 +20,7 @@ export default defineEventHandler(async (event) => {
 
     // 客户端提交的可能是脱敏占位（****）或留空：这些情况保留库中已有密钥，避免掩码覆盖真实值
     const current = await getNotificationConfig()
-    const keepOr = (incoming, existing) => (isMaskedSecret(incoming) ? existing : incoming)
+    const keepOr = (incoming, existing) => (incoming === undefined || isMaskedSecret(incoming) ? existing : incoming)
 
     // 未传字段保留库中现值（与密钥 keepOr 语义一致，防止部分提交静默关停）
     const keepBool = (incoming, existing) => incoming === undefined ? existing : incoming === true
@@ -31,15 +32,7 @@ export default defineEventHandler(async (event) => {
         [NOTIFICATION_TYPES.UPLOAD]: keepBool(types?.upload, current.types.upload),
         [NOTIFICATION_TYPES.NSFW_DETECTED]: keepBool(types?.nsfw, current.types.nsfw)
       },
-      // webhook 字段与 telegram/email/serverchan 同样保留库中现值（中危3：
-      // 此前未传 webhook 时整组回退硬编码默认，清空已配好的 URL/headers）
-      webhook: {
-        url: webhook?.url ?? current.webhook.url,
-        method: webhook?.method ?? current.webhook.method,
-        contentType: webhook?.contentType ?? current.webhook.contentType,
-        headers: webhook?.headers ?? current.webhook.headers,
-        bodyTemplate: webhook?.bodyTemplate ?? current.webhook.bodyTemplate
-      },
+      webhook: resolveWebhook(webhook, current.webhook),
       telegram: {
         token: keepOr(telegram?.token, current.telegram.token),
         chatId: telegram?.chatId || current.telegram.chatId || ''
@@ -64,12 +57,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // 响应与 GET 一律脱敏回显（config 中的密钥为明文/解密值，不可直接返回）
-    const maskedConfig = {
-      ...config,
-      telegram: { ...config.telegram, token: maskSecret(config.telegram.token) },
-      email: { ...config.email, pass: maskSecret(config.email.pass) },
-      serverchan: { ...config.serverchan, sendKey: maskSecret(config.serverchan.sendKey) }
-    }
+    const maskedConfig = await getNotificationConfigMasked()
     return {
       success: true,
       message: '通知配置已保存',

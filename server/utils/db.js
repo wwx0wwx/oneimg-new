@@ -1,6 +1,6 @@
 import Datastore from '@seald-io/nedb'
 import { join } from 'path'
-import { existsSync, mkdirSync, copyFileSync, unlinkSync } from 'fs'
+import { existsSync, mkdirSync, copyFileSync } from 'fs'
 
 // 数据目录（按优先级）：
 // 1. ONEIMG_DATA_DIR/db（显式覆盖数据根目录，与上传目录 ONEIMG_DATA_DIR/uploads 对称）
@@ -85,9 +85,20 @@ const promisify = (db) => ({
   ensureIndex: (options) => db.ensureIndexAsync(options)
 })
 
+// 单进程缓存只在媒体库未发生写入时有效。
+let generation = 0
+export function mediaGeneration() { return generation }
+const mediaDb = promisify(images)
+for (const op of ['insert', 'update', 'remove']) {
+  const write = mediaDb[op]
+  mediaDb[op] = async (...args) => {
+    try { return await write(...args) } finally { generation++ }
+  }
+}
+
 export const db = {
   users: promisify(users),
-  images: promisify(images),
+  images: mediaDb,
   apikeys: promisify(apikeys),
   settings: promisify(settings),
   moderationTasks: promisify(moderationTasks),

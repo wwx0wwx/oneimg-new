@@ -4,7 +4,7 @@
 import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
 import TelegramBot from 'node-telegram-bot-api'
-import { getMediaPath } from '../../media.js'
+import { getMediaPath } from '../../utils/media.js'
 import { escapeMarkdown, isValidImageUrl } from '../template.js'
 
 function buildTelegramMessage(payload, includeImageUrl = false) {

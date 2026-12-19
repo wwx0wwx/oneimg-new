@@ -29,10 +29,12 @@ function getLabel(media) {
  */
 export function formatMediaLink(media, format = 'direct', origin = '') {
   const base = String(origin || '').replace(/\/+$/, '')
-  const url = base + buildMediaUrl(media)
+  const restricted = media.visibility === 'private' || ['pending', 'failed'].includes(media.moderationStatus)
+  const url = restricted ? (media.viewUrl || base + '/view/' + media.uuid) : (media.fullUrl || base + buildMediaUrl(media))
   const label = getLabel(media)
   const alt = escapeHtml(label)
   const isVideo = media.mediaType === 'video'
+  if (restricted && format === 'html') return `<a href="${escapeHtml(url)}">${alt}</a>`
 
   switch (format) {
     case 'html':
@@ -40,9 +42,9 @@ export function formatMediaLink(media, format = 'direct', origin = '') {
         ? `<video controls src="${escapeHtml(url)}" title="${alt}"></video>`
         : `<img src="${escapeHtml(url)}" alt="${alt}" />`
     case 'markdown':
-      return isVideo ? `[${label}](${url})` : `![${label}](${url})`
+      return isVideo || restricted ? `[${label}](${url})` : `![${label}](${url})`
     case 'bbcode':
-      return isVideo ? `[url=${url}]${label}[/url]` : `[img]${url}[/img]`
+      return isVideo || restricted ? `[url=${url}]${label}[/url]` : `[img]${url}[/img]`
     case 'direct':
     default:
       return url

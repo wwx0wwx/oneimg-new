@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { api, login, uploadFile, makePng } from './helpers.mjs'
 
-const TMP = '/tmp/oneimg-e2e-fixtures'
+const TMP = process.env.E2E_FIXTURES
 
 test('上传: 正常 PNG(multipart) 成功且字段完整', async () => {
   const token = await login()
@@ -25,7 +25,7 @@ test('上传: base64 JSON 通道成功', async () => {
   assert.equal(json.success, true)
 })
 
-test('上传: 媒体策略保存并重启后持久化(B1-L1)', async () => {
+test('上传: 媒体策略保存与读取', async () => {
   const token = await login()
   const put = await api('/api/media/config', { method: 'PUT', token, body: { allowAnonymousUpload: true } })
   assert.equal(put.status, 200)
@@ -68,7 +68,12 @@ test('链接: 批量提取四格式', async () => {
   const token = await login()
   const list = await api('/api/images?page=1&limit=2', { token })
   const ids = list.json.data.media.map(m => m.id).slice(0, 1)
-  if (ids.length === 0) return
-  const { json } = await api('/api/media/links', { method: 'POST', token, body: { ids, format: 'markdown' } })
-  assert.ok(json.data.output.includes('![') || json.data.output.includes(']('))
+  assert.ok(ids.length > 0)
+  for (const format of ['direct', 'html', 'markdown', 'bbcode']) {
+    const { json } = await api('/api/media/links', { method: 'POST', token, body: { ids, format } })
+    assert.ok(json.data.output.includes('/view/') || json.data.output.includes('/i/'))
+    if (format === 'markdown') assert.ok(json.data.output.includes(']('))
+    if (format === 'html') assert.match(json.data.output, /^<(img|a|video) /)
+    if (format === 'bbcode') assert.match(json.data.output, /^\[(img|url)/)
+  }
 })

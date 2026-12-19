@@ -28,6 +28,7 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       data: {
+        supportContact: settings.value.supportContact || '',
         appName: settings.value.appName || 'OneImg',
         appLogo: settings.value.appLogo || '',
         backgroundUrl: settings.value.backgroundUrl || '',

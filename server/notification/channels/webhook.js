@@ -2,7 +2,7 @@
  * Webhook 渠道：发送与连通性测试。
  * 出站统一走 pinnedFetch（地址校验 + 固定 IP 连接 + 超时 + 体积上限）。
  */
-import { pinnedFetch } from '../../netGuard.js'
+import { pinnedFetch } from '../../utils/netGuard.js'
 import { replaceTemplateVariables } from '../template.js'
 
 const DEFAULT_TEST_BODY_TEMPLATE = JSON.stringify({

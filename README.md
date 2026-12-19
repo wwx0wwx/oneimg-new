@@ -55,7 +55,9 @@
 - 是否允许匿名公开上传
 - 允许上传的媒体扩展名
 - 匿名 / 普通用户 / 管理员的上传大小限制
-- 登录用户默认上传可见性
+- 网页默认可见性。网页提交时带上界面选择。认证 API（包括 URL 导入）省略 `visibility` 时一律私有，公开须显式提交 `visibility=public`。访客上传总是公开。
+- 私有媒体分享 `viewUrl`。接收者须登录且为所有者或管理员。公开媒体可使用 `fullUrl`。API Key 仅在创建和轮换时展示原值一次，列表显示掩码。
+- 单文件最多 100 MiB，每进程最多同时处理两次上传请求，超出时返回 429。小文件可使用 JSON，含 Base64 的整个请求体上限为 16 MiB。建议用 multipart 表单，反向代理预留表单开销。
 
 服务端会统一校验：
 
@@ -74,8 +76,10 @@
 
 ### 安装依赖
 
+推荐 Node.js 22.24.0 和 pnpm 9.15.9。使用 FFmpeg 的 ffprobe 读取新视频的尺寸和时长，缺少时不显示未知值。Docker 镜像已包含 FFmpeg。单机使用一个进程，队列和播放授权保存在该实例。
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 ```
 
 ### 本地开发
@@ -91,6 +95,12 @@ pnpm build
 node .output/server/index.mjs
 ```
 
+### 复跑测试
+
+构建后运行 `pnpm lint`、`pnpm test:all` 和 `pnpm test:ops`。Linux 下 `node test/operations.mjs --capacity` 额外测量两组首屏请求。测试使用一次性数据库，运行恢复测试需先准备下文所列的备份工具。
+
+用 `pnpm exec playwright install chromium` 准备浏览器，再运行 `pnpm test:browser`。安装 ImageMagick、FFmpeg 和 ffprobe 后可用 `bash test/formats.sh` 生成 15 个临时样本并运行浏览器全流程。
+
 ### 单机部署建议
 
 推荐用于个人或小规模单机部署，默认使用本地文件与本地数据库目录：
@@ -105,6 +115,8 @@ NODE_ENV=production
 JWT_SECRET=请替换为强随机长字符串
 PORT=8888
 ```
+
+Docker Compose 使用绑定挂载。首次部署请先建立空目录 `db` 和 `uploads`，确认容器内的 node 用户（默认 UID 1000）可写这两个目录。已有数据先停写、备份、核对挂载路径和权限。
 
 推荐的单机运行策略：
 
@@ -130,7 +142,7 @@ PORT=8888
 - 用户名：`oneimg-admin`
 - 密码：输出在启动日志中
 
-> 建议首次登录后立即修改管理员密码。
+> 首次登录会引导你到设置页修改管理员密码。管理员可在设置中填写对外显示的求助方式，在 API 页管理用户与上传凭证。
 
 ## 默认支持格式
 
@@ -146,7 +158,7 @@ PORT=8888
 - `bmp`
 - `ico`
 - `apng`
-- `tiff`
+- `tiff` / `tif`
 
 ### 视频格式
 
@@ -154,32 +166,33 @@ PORT=8888
 - `webm`
 - `mov`
 
-> 实际可上传格式以后台媒体策略配置为准。
+> 实际可上传格式以后台策略为准。BMP 支持未压缩的 24 位样本，MOV 支持 QuickTime 标识。TIFF 在站内生成 PNG 预览。动画、图标、SVG、BMP 等不适合重编码的文件保留原件。视频能否播放取决于浏览器和编码。
 
 ## 数据与备份
 
-### 默认目录
+生产默认在 `/app`，开发默认在项目根目录。设置 `ONEIMG_DATA_DIR` 可指定其他根目录。根目录下应同时有 `db/` 和 `uploads/`。数据库包括 `users.db`、`media.db`、`settings.db`、`apikeys.db`、`moderation_tasks.db` 和 `ip_blacklist.db`。旧版 `images.db` 仅保留为迁移快照。
 
-开发环境默认使用项目根目录下：
-
-- `db/`
-- `uploads/`
-
-### 关键数据文件
-
-- `db/users.db`：用户数据
-- `db/images.db`：媒体数据
-- `db/settings.db`：系统设置
-- `db/apikeys.db`：API Key 数据
-
-### 备份建议
-
-只需备份以下目录：
+**停写后做快照**。需要 Linux、Bash、rsync、flock、GNU coreutils 和 Node.js。先停止单机服务，再在项目目录运行以下命令。示例备份根目录要位于数据目录之外，由管理员单独保护。
 
 ```bash
-db/
-uploads/
+export ONEIMG_DATA_DIR=/app
+export BACKUP_ROOT=/root/oneimg-backups
+node scripts/check-data.mjs "$ONEIMG_DATA_DIR" --strict
+bash scripts/backup.sh
 ```
+
+脚本验证数据库状态、文件长度、归属、待审任务和 SHA-256 清单。异常时返回非零，失败快照不会参与轮换。相同上传文件可使用硬链接，切勿原地修改快照。超过七天的已验证快照会轮换，至少保留上一份。请另存一份离机备份，外置密钥单独保管。
+
+**恢复演练**。把 `SNAPSHOT` 设为上一步输出的快照目录。目标目录须尚不存在，父目录须已存在。脚本不覆盖运行库。
+
+```bash
+bash scripts/restore.sh "$SNAPSHOT" /srv/oneimg-restored
+node scripts/check-data.mjs /srv/oneimg-restored --strict
+```
+
+确保服务账号能进入恢复目录、读写其子目录。恢复原有密钥环境，将新实例的 `ONEIMG_DATA_DIR` 指向恢复目录。先在隔离端口核对用户、媒体归属、公开与私有访问、通知配置和队列，再切换流量。保留原目录，禁止两个进程共用同一数据根目录。
+
+管理员可在统计页恢复软删除的文件。回收站保留 30 天，每日清理。手动清空前先获取 `GET /api/settings/cleanup?kind=trash` 或 `kind=nsfw`，确认条目后提交对应的 `revision` 到清空接口。收到 409 时请重新展示并确认清单。
 
 ## 当前标准数据模型
 
@@ -218,7 +231,8 @@ uploads/
 
 - 当前内容安全流程主要针对**图片内容**生效
 - 当前版本重点是稳定性、权限正确性和一致性
-- 数据文件名仍沿用 `images.db`，但业务模型统一为 `media`
+- 媒体响应使用 `no-store`，站内刷新预览会重新请求，同一浏览器的同源标签页通过 BroadcastChannel 同步网页删除。旧的 CDN 长缓存要单独清理。第三方页面在同一文档中可能复用已解码像素，已下载的文件无法远程撤回。
+- 审核关闭、失败或旧任务中断时，待处理媒体不会自动公开。管理员可在统计页查看，配置可用的审核服务后重新送审。
 
 ## 隐私与出站行为（务必阅读）
 
@@ -231,15 +245,17 @@ uploads/
 
 ### JWT 存储说明
 
-当前 JWT 存储于 `localStorage`（有效期 7 天）。CSP nonce + 公告白名单净化已将 XSS 面压到极小；
-若需纵深防御（如高安全场景），可评估迁移为 httpOnly cookie（需前后端配合改造）。
+登录令牌保存在 localStorage，有效期 7 天。退出登录只清除本机登录状态及本浏览器的播放授权，改密会撤销所有设备的旧登录。受保护视频使用最长一小时的同站 HttpOnly 播放授权，逐次验证账号和文件权限。
+
+新部署建议独立配置两个长期随机密钥。已有部署需保留原有密钥来源，随意替换或新增主密钥可能导致旧通知配置无法解密。旧版 Webhook 地址与请求头在重新保存后加密，历史数据库记录和既有快照仍需保护。自定义消息模板请勿嵌入凭据。
 
 ## 环境变量参考
 
 | 变量 | 说明 |
 |---|---|
 | `JWT_SECRET` | JWT 签名密钥（不设则自动生成并持久化到数据库） |
-| `ONEIMG_SECRET_KEY` | 通知密钥等敏感配置的加密主密钥（不设则从 jwtSecret 派生） |
+| `ONEIMG_SECRET_KEY` | 通知加密主密钥。未设置时优先沿用库内 jwtSecret，再回退到环境 JWT_SECRET |
+| `TRUST_PROXY` | 仅在源站只接受可信反代请求，反代会覆盖 X-Forwarded-For 时设为 1。使用 CDN 时按可信来源还原访客地址 |
 | `ONEIMG_DATA_DIR` | 覆盖数据/上传目录（默认 `/app/db`、`/app/uploads`） |
 | `ONEIMG_SPOOF_REFERER` | `1` 时 URL 导入伪造目标站 Referer（默认关闭） |
 | `NSFWDET_API_KEY` | nsfwdet 检测服务密钥（仅服务端） |
@@ -249,11 +265,14 @@ uploads/
 
 ### 如何重置管理员？
 
-备份后删除 `db/users.db`，重启服务即可重新初始化管理员。
+先停机并完成备份。以服务用户运行，确认 `ONEIMG_DATA_DIR` 指向原数据根目录。输入现有管理员用户名和新密码。脚本保留用户 ID 和文件归属，并撤销旧登录。
 
-### 为什么数据库里还是 `images.db`？
-
-这是底层存储文件名，当前业务模型和权限语义都已经按 `media` 工作。
+```bash
+read -r -p '用户名 ' account
+read -rs -p '新密码 ' secret
+printf '%s\n' "$secret" | node scripts/reset-password.mjs "$account"
+unset secret
+```
 
 ## 开源协议
 

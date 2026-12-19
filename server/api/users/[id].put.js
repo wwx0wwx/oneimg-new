@@ -35,6 +35,7 @@ export default defineEventHandler(async (event) => {
     if (plainPassword.length < 8) {
       throw createError({ statusCode: 400, message: '密码至少 8 位' })
     }
+    updateData.requirePasswordChange = true
     updateData.password = await bcrypt.hash(plainPassword, 10)
     // 管理员重置密码 → 撤销该用户全部旧 token（显式 +1，兼容存量无字段用户）
     updateData.tokenVersion = (user.tokenVersion || 1) + 1

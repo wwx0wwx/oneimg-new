@@ -1,8 +1,6 @@
 import db from '../utils/db.js'
-import { unlink } from 'fs/promises'
-import { existsSync } from 'fs'
+import { removeMediaVersion } from '../utils/mediaService.js'
 import { startProcessor as startModerationProcessor, retryFailedTasks } from '../utils/moderationQueue.js'
-import { getMediaPath } from '../utils/media.js'
 
 // 定时任务间隔（毫秒）
 const RETRY_FAILED_TASKS_INTERVAL = 60 * 60 * 1000  // 1 小时
@@ -20,19 +18,16 @@ async function dailyMaintenance() {
     const mediaCutoff = new Date(Date.now() - RECYCLE_BIN_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
     const expired = await db.images.find({ isDeleted: true, deletedAt: { $lt: mediaCutoff } })
 
+    let removed = 0
     for (const image of expired) {
       try {
-        const filePath = getMediaPath(image.filename)
-        if (existsSync(filePath)) {
-          await unlink(filePath)
-        }
-        await db.images.remove({ _id: image._id })
+        if (await removeMediaVersion(image, { isDeleted: true, deletedAt: image.deletedAt })) removed++
       } catch (err) {
         console.error(`[Scheduler] 回收站清理失败 ${image.uuid}:`, err.message)
       }
     }
-    if (expired.length > 0) {
-      console.log(`[Scheduler] 回收站已清理 ${expired.length} 个超过 ${RECYCLE_BIN_RETENTION_DAYS} 天的媒体`)
+    if (removed > 0) {
+      console.log(`[Scheduler] 回收站已清理 ${removed} 个超过 ${RECYCLE_BIN_RETENTION_DAYS} 天的媒体`)
     }
 
     const taskCutoff = new Date(Date.now() - MODERATION_TASK_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
@@ -79,7 +74,6 @@ export default defineNitroPlugin(() => {
   console.log('[Scheduler] 失败审核任务重试定时器已启动（每小时执行一次）')
 
   // 每日维护：回收站过期清理 + 审核任务记录清理
-  dailyMaintenance()
   setInterval(dailyMaintenance, DAILY_MAINTENANCE_INTERVAL)
   console.log(`[Scheduler] 每日维护已启动（回收站保留${RECYCLE_BIN_RETENTION_DAYS}天/审核任务保留${MODERATION_TASK_RETENTION_DAYS}天）`)
 })

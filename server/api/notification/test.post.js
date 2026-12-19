@@ -1,7 +1,8 @@
+import { resolveWebhook } from '../../notification/config.js'
 import { requireAdmin } from '../../utils/auth.js'
-import { testWebhook, testTelegram, testEmail, testServerChan } from '../../utils/notification/index.js'
+import { testWebhook, testTelegram, testEmail, testServerChan } from '../../notification/index.js'
 import { isMaskedSecret } from '../../utils/secretBox.js'
-import { getNotificationConfig } from '../../utils/notification/index.js'
+import { getNotificationConfig } from '../../notification/index.js'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -47,20 +48,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, message: '请提供 Webhook URL' })
     }
 
-    const result = await testWebhook({
-      url: webhook.url,
-      method: webhook.method || 'POST',
-      contentType: webhook.contentType || 'application/json',
-      headers: webhook.headers || {},
-      bodyTemplate: webhook.bodyTemplate || JSON.stringify({
-        type: '{{type}}',
-        title: '{{title}}',
-        message: '{{message}}',
-        timestamp: '{{timestamp}}',
-        data: '{{data}}'
-      }, null, 2)
-    })
-
+    const result = await testWebhook(resolveWebhook(webhook, current.webhook))
     return { success: !!result.success, message: result.success ? '测试通知发送成功' : (result.error || '测试失败') }
   } catch (error) {
     if (error.statusCode) {

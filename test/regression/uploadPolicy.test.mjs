@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { api, login } from './helpers.mjs'
+import { api, login, makePng } from './helpers.mjs'
+
+const pngPath = process.env.E2E_FIXTURES + '/ok.png'
+await makePng(pngPath)
 
 test('策略: 新端点返回完整 uploadPolicy 模型', async () => {
   const token = await login()
@@ -51,7 +54,7 @@ test('策略: 上传行为回归（合并读生效）', async () => {
   const token = await login()
   const png = new FormData()
   const fs = await import('node:fs/promises')
-  png.append('file', new Blob([await fs.readFile('/tmp/oneimg-e2e-fixtures/ok.png')], { type: 'image/png' }), 'policy.png')
+  png.append('file', new Blob([await fs.readFile(pngPath)], { type: 'image/png' }), 'policy.png')
   const { json } = await api('/api/upload/private', { method: 'POST', token, form: png })
   assert.equal(json.success, true)
 })
@@ -60,7 +63,7 @@ test('策略: 匿名上传按 policy 开关', async () => {
   await api('/api/media/config', { method: 'PUT', token: await login(), body: { allowAnonymousUpload: true } })
   const png = new FormData()
   const fs = await import('node:fs/promises')
-  png.append('file', new Blob([await fs.readFile('/tmp/oneimg-e2e-fixtures/ok.png')], { type: 'image/png' }), 'anon.png')
+  png.append('file', new Blob([await fs.readFile(pngPath)], { type: 'image/png' }), 'anon.png')
   const ok = await api('/api/upload/public', { method: 'POST', form: png })
   assert.equal(ok.json.success, true)
   await api('/api/media/config', { method: 'PUT', token: await login(), body: { allowAnonymousUpload: false } })

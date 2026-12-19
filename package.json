@@ -1,7 +1,8 @@
 {
   "name": "oneimg",
-  "version": "2.3.7",
+  "version": "2.3.8",
   "private": true,
+  "engines": { "node": "^22.22.3 || ^24.15.0 || >=26.0.0" },
   "type": "module",
   "scripts": {
     "dev": "nuxt dev --host --port 8888",
@@ -11,6 +12,8 @@
     "start": "node .output/server/index.mjs --port 8888",
     "test": "node --test \"test/unit/*.test.mjs\"",
     "test:e2e": "node test/regression/run-e2e.mjs",
+    "test:browser": "node test/browser.mjs",
+    "test:ops": "node test/operations.mjs",
     "test:all": "npm run test && npm run test:e2e",
     "lint": "eslint app/ server/ shared/ --ext .js,.vue,.mjs --no-error-on-unmatched-pattern"
   },
@@ -19,6 +22,7 @@
     "@pinia/nuxt": "^0.11.3",
     "@seald-io/nedb": "^4.1.2",
     "bcryptjs": "^3.0.3",
+    "busboy": "^1.6.0",
     "form-data": "^4.0.6",
     "jsonwebtoken": "^9.0.3",
     "node-telegram-bot-api": "^0.67.0",

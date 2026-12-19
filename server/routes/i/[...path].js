@@ -1,4 +1,6 @@
 import { createReadStream, existsSync } from 'fs'
+import sharp from 'sharp'
+import { playbackUser } from '../../utils/playback.js'
 import { createHash } from 'crypto'
 import { getAuthUser } from '../../utils/auth.js'
 import { getMediaPath, getMimeTypeByExtension, normalizeExtension } from '../../utils/media.js'
@@ -22,7 +24,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const [, uuid, ext] = match
-    const user = await getAuthUser(event)
+    const user = await getAuthUser(event) || await playbackUser(event, uuid)
     const media = await assertMediaAccess({ user, uuid })
     const requestedExt = normalizeExtension(ext)
     const actualExt = normalizeExtension(media.format)
@@ -36,24 +38,39 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 404, message: '媒体文件不存在' })
     }
 
-    const contentType = media.mimeType || getMimeTypeByExtension(actualExt)
-    const etag = `"${createHash('md5').update(`${media.uuid}-${media.updatedAt || media.uploadedAt || ''}`).digest('hex')}"`
-    const ifNoneMatch = getHeader(event, 'if-none-match')
-
-    if (ifNoneMatch === etag) {
+    setHeader(event, 'Cache-Control', 'private, no-store, max-age=0')
+    setHeader(event, 'X-Content-Type-Options', 'nosniff')
+    if (actualExt === 'tiff' && getQuery(event).preview === '1') {
+      const image = await sharp(filePath).resize({ width: 2048, withoutEnlargement: true }).png().toBuffer()
+      setHeader(event, 'Content-Type', 'image/png')
+      return image
+    }
+    setHeader(event, 'Content-Type', media.mimeType || getMimeTypeByExtension(actualExt))
+    const etag = '"' + createHash('sha256').update(media.uuid + media.updatedAt).digest('hex') + '"'
+    setHeader(event, 'ETag', etag)
+    if (getHeader(event, 'if-none-match') === etag) {
       setResponseStatus(event, 304)
       return ''
     }
-
-    const cacheable = media.visibility === 'public'
-    const maxAge = cacheable ? 365 * 24 * 60 * 60 : 0
-
-    setHeader(event, 'Content-Type', contentType)
-    setHeader(event, 'Content-Length', String(media.size || 0))
-    setHeader(event, 'ETag', etag)
-    setHeader(event, 'Last-Modified', new Date(media.updatedAt || media.uploadedAt || Date.now()).toUTCString())
-    setHeader(event, 'X-Content-Type-Options', 'nosniff')
-    setHeader(event, 'Cache-Control', cacheable ? `public, max-age=${maxAge}, immutable` : 'private, no-store, no-cache, must-revalidate')
+    const size = media.size
+    setHeader(event, 'Accept-Ranges', 'bytes')
+    const range = getHeader(event, 'range')
+    const useRange = range && (!getHeader(event, 'if-range') || getHeader(event, 'if-range') === etag)
+    let options
+    if (useRange) {
+      const parts = /^bytes=(\d*)-(\d*)$/.exec(range)
+      const start = parts?.[1] ? Number(parts[1]) : Math.max(0, size - Number(parts?.[2]))
+      const end = parts?.[1] && parts[2] ? Math.min(size - 1, Number(parts[2])) : size - 1
+      if (!parts || start > end || start >= size) {
+        setHeader(event, 'Content-Range', 'bytes */' + size)
+        setResponseStatus(event, 416)
+        return ''
+      }
+      options = { start, end }
+      setResponseStatus(event, 206)
+      setHeader(event, 'Content-Range', 'bytes ' + start + '-' + end + '/' + size)
+    }
+    setHeader(event, 'Content-Length', String(options ? options.end - options.start + 1 : size))
 
     // SVG 可内嵌脚本且与站点同源，直接在浏览器顶层打开会执行任意 JS
     //（可窃取 localStorage 中的 JWT）。强制下载（<img>/<video> 嵌入不受
@@ -63,11 +80,7 @@ export default defineEventHandler(async (event) => {
       setHeader(event, 'Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
     }
 
-    if (cacheable) {
-      setHeader(event, 'Expires', new Date(Date.now() + maxAge * 1000).toUTCString())
-    }
-
-    return sendStream(event, createReadStream(filePath))
+    return sendStream(event, createReadStream(filePath, options))
   } catch (error) {
     if (error.statusCode) {
       throw error

@@ -7,7 +7,7 @@
         @click="close"
       >
         <div
-          class="card w-full max-w-md p-6"
+          role="dialog" aria-modal="true" class="card w-full max-w-md max-h-[90vh] overflow-y-auto p-6"
           @click.stop
         >
           <!-- 标题 -->
@@ -53,8 +53,9 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 const props = defineProps({
+  onConfirm: Function,
   visible: {
     type: Boolean,
     default: false
@@ -89,37 +90,16 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close', 'confirm'])
+const emit = defineEmits(['close'])
 const confirming = ref(false)
-
-// 防双击双发：确认动作期间禁用按钮
-// L1：Vue emit 同步发射——finally 立即复位 confirming 意味着守卫窗口为零
-// （第二次点击时守卫早已放行）。改为关窗时复位：每次弹窗只许点一次确认。
-// 删除等操作幂等所以此前无害，但这是正确语义。
-function handleConfirm() {
-  if (confirming.value) return
+async function handleConfirm() {
+  if (confirming.value || props.confirmDisabled) return
   confirming.value = true
-  emit('confirm')
+  try { await props.onConfirm?.() } finally { confirming.value = false }
 }
-
-// 弹窗关闭时复位守卫（下次打开可再点）
-// 注意：prop 名是 visible（BUG-1：此前误写 props.show，恒 undefined → 永不触发）
-watch(() => props.visible, (visible) => {
-  if (!visible) {
-    confirming.value = false
-  }
-})
-
-const confirmClass = computed(() => {
-  const baseClass = props.confirmType === 'danger' ? 'btn-danger' : 'btn-primary'
-  return props.confirmDisabled ? `${baseClass} opacity-50 cursor-not-allowed` : baseClass
-})
-
-const close = () => {
-  emit('close')
-}
-
-const confirm = () => {
-  emit('confirm')
-}
+const confirmClass = computed(() => props.confirmType === 'danger' ? 'btn-danger' : 'btn-primary')
+function close() { if (!confirming.value) emit('close') }
+function escape(e) { if (props.visible && e.key === 'Escape') close() }
+onMounted(() => window.addEventListener('keydown', escape))
+onUnmounted(() => window.removeEventListener('keydown', escape))
 </script>

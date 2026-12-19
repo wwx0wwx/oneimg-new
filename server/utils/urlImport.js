@@ -3,7 +3,7 @@ import http from 'http'
 import { getRandomHeaders } from './fetchHeaders.js'
 import { getUploadPolicy } from './uploadPolicy.js'
 import { createMediaRecord, validateMediaByConfig } from './mediaService.js'
-import { normalizeExtension, getMediaTypeByMime } from './media.js'
+import { getMediaTypeByMime } from './media.js'
 import { resolveOutboundAddr } from './netGuard.js'
 
 const URL_IMPORT_TIMEOUT = 15000
@@ -11,30 +11,9 @@ const MAX_REMOTE_FILE_SIZE = 100 * 1024 * 1024
 // 服务端批量导入上限（与前端一致，防止绕过前端限制）
 export const MAX_URL_IMPORT_BATCH = 20
 
-function getExtensionFromUrl(urlObj) {
-  const match = urlObj.pathname.toLowerCase().match(/\.([a-z0-9]+)$/i)
-  return match ? normalizeExtension(match[1]) : ''
-}
-
-function getExtensionFromContentType(contentType = '') {
-  const mimeToExt = {
-    'image/jpeg': 'jpg',
-    'image/jpg': 'jpg',
-    'image/png': 'png',
-    'image/gif': 'gif',
-    'image/webp': 'webp',
-    'image/avif': 'avif',
-    'image/svg+xml': 'svg',
-    'image/bmp': 'bmp',
-    'image/x-icon': 'ico',
-    'image/apng': 'apng',
-    'image/tiff': 'tiff',
-    'video/mp4': 'mp4',
-    'video/webm': 'webm',
-    'video/quicktime': 'mov'
-  }
-  return mimeToExt[String(contentType).split(';')[0].toLowerCase()] || ''
-}
+import { nameFromUrl } from '../../shared/mediaFormats.js'
+import { sendUploadNotification } from '../notification/index.js'
+import { getClientIP, getMaxFileSizeForRole } from './mediaService.js'
 
 /**
  * 固定 IP 流式下载：
@@ -109,13 +88,14 @@ export async function importMediaFromUrl({ event, url, owner, ownerRole, uploade
   // 校验并固定连接 IP（私网/回环/映射地址/无法解析均拒绝）
   const { ip, family } = await resolveOutboundAddr(mediaUrl.hostname)
 
+  const mediaConfig = await getUploadPolicy()
   let buffer
   let contentType
   try {
     const result = await downloadWithPinnedIp(
       mediaUrl, ip, family,
       getRandomHeaders(mediaUrl),
-      MAX_REMOTE_FILE_SIZE
+      Math.min(MAX_REMOTE_FILE_SIZE, getMaxFileSizeForRole(mediaConfig, ownerRole))
     )
     buffer = result.buffer
     contentType = result.contentType
@@ -128,13 +108,9 @@ export async function importMediaFromUrl({ event, url, owner, ownerRole, uploade
     throw createError({ statusCode: 400, message: 'URL 指向的不是支持的图片或视频资源' })
   }
 
-  // 统一读 uploadPolicy（旧 mediaConfig 键已废弃，双源会让 URL 导入绕过管理端策略）
-  const mediaConfig = await getUploadPolicy()
-  const ext = getExtensionFromUrl(mediaUrl) || getExtensionFromContentType(contentType) || (mediaType === 'video' ? 'mp4' : 'jpg')
-
   const file = {
     buffer,
-    originalFilename: mediaUrl.pathname.split('/').pop() || `remote.${ext}`,
+    originalFilename: nameFromUrl(mediaUrl, contentType),
     mimetype: contentType.split(';')[0] || '',
     size: buffer.length
   }
@@ -159,6 +135,8 @@ export async function importMediaFromUrl({ event, url, owner, ownerRole, uploade
     apiKeyId
   })
 
+  sendUploadNotification({ ...mediaResponse, url: mediaResponse.fullUrl },
+    { name: owner.name, type: mediaType, ip: getClientIP(event) }).catch(() => {})
   if (returnBase64 && mediaType === 'image') {
     mediaResponse.base64 = buffer.toString('base64')
   }

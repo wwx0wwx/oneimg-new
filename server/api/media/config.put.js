@@ -9,10 +9,8 @@ export default defineEventHandler(async (event) => {
   // 入参保持历史 mediaConfig 形状，写入 uploadPolicy 策略域
   const next = {
     ...policy,
-    allowAnonymousUpload: body.allowAnonymousUpload === true,
-    allowedExtensions: Array.isArray(body.allowedExtensions) && body.allowedExtensions.length > 0
-      ? body.allowedExtensions
-      : policy.allowedExtensions,
+    allowAnonymousUpload: body.allowAnonymousUpload ?? policy.allowAnonymousUpload,
+    allowedExtensions: body.allowedExtensions ?? policy.allowedExtensions,
     sizeLimits: {
       anonymous: Number(body.anonymousMaxFileSize) > 0 ? Math.round(Number(body.anonymousMaxFileSize)) : policy.sizeLimits.anonymous,
       user: Number(body.userMaxFileSize) > 0 ? Math.round(Number(body.userMaxFileSize)) : policy.sizeLimits.user,

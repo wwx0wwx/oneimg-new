@@ -1,29 +1,40 @@
-#!/bin/bash
-# OneImg 每日备份：NeDB 数据文件 + uploads 增量同步
-# 用法：加入 crontab，如 `0 3 * * * /home/oneimg-test/scripts/backup.sh`
+#!/usr/bin/env bash
+# 单机快照。备份期间请暂停写入，跨文件提交不能靠 rsync 实现原子性。
 set -euo pipefail
-
-DATA_DIR="${ONEIMG_DATA_DIR:-/app}"
-BACKUP_ROOT="${BACKUP_ROOT:-/root/oneimg-backups}"
-DATE=$(date +%Y%m%d_%H%M%S)
-KEEP_DAYS=7
-
-mkdir -p "$BACKUP_ROOT/$DATE"
-
-# 数据库文件快照（NeDB 是 append-only 单文件，直接拷贝即可）
-cp -a "$DATA_DIR/db/"*.db "$BACKUP_ROOT/$DATE/" 2>/dev/null || true
-
-# uploads 增量同步（rsync --link-dest 做硬链接快照，省空间）
-if [ -d "$DATA_DIR/uploads" ]; then
-  PREV=$(ls -1t "$BACKUP_ROOT" | grep -v "$DATE" | head -1 || true)
-  if [ -n "$PREV" ] && [ -d "$BACKUP_ROOT/$PREV/uploads" ]; then
-    rsync -a --link-dest="$BACKUP_ROOT/$PREV/uploads" "$DATA_DIR/uploads/" "$BACKUP_ROOT/$DATE/uploads/"
-  else
-    rsync -a "$DATA_DIR/uploads/" "$BACKUP_ROOT/$DATE/uploads/"
+umask 077
+source_root=$(realpath -e "${ONEIMG_DATA_DIR:-/app}")
+root=$(realpath -m "${BACKUP_ROOT:-/root/oneimg-backups}")
+[[ "$root" != "$source_root" && "$root/" != "$source_root/"* ]] || exit 1
+[[ -d "$source_root/uploads" && -d "$source_root/db" ]] || exit 1
+mkdir -p "$root"
+exec 9>"$root/.lock"
+flock -n 9
+stage=$(mktemp -d "$root/.building.XXXXXXXX")
+trap 'rm -r -- "$stage"' EXIT
+mkdir "$stage/db" "$stage/uploads"
+cp -a "$source_root/db/"*.db "$stage/db/"
+args=()
+for previous in "$root"/20??????_??????; do
+  if [[ -f "$previous/.oneimg-verified" && -d "$previous/uploads" ]]; then
+    args=(--link-dest="$previous/uploads")
   fi
-fi
-
-# 清理过期备份
-find "$BACKUP_ROOT" -maxdepth 1 -type d -name "20*" -mtime +$KEEP_DAYS -exec rm -rf {} + 2>/dev/null || true
-
-echo "[$(date)] 备份完成: $BACKUP_ROOT/$DATE"
+done
+rsync -a "${args[@]}" "$source_root/uploads/" "$stage/uploads/"
+node "$(dirname "$0")/check-data.mjs" "$stage" --strict
+(
+  cd "$stage"
+  find db uploads -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+  sha256sum --quiet -c SHA256SUMS
+)
+touch "$stage/.oneimg-verified"
+target="$root/$(date -u +%Y%m%d_%H%M%S)"
+[[ ! -e "$target" ]]
+mv -T "$stage" "$target"
+trap - EXIT
+# 只轮换本脚本完成并验证过的快照，至少保留上一个恢复点。
+for old in "$root"/20??????_??????; do
+  [[ "$old" != "$target" && ! -L "$old" && -f "$old/.oneimg-verified" ]] || continue
+  [[ "${args[0]:-}" != "--link-dest=$old/uploads" ]] || continue
+  if [[ -n "$(find "$old" -maxdepth 0 -mtime +7 -print)" ]]; then rm -r -- "$old"; fi
+done
+echo "备份完成 $target"
