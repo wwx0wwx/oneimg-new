@@ -1,5 +1,6 @@
 <template>
-  <div class="upload-section flex gap-4">
+  <div class="upload-section space-y-3">
+    <div class="flex gap-4">
     <!-- 主上传区域 -->
     <div
       class="upload-area flex-1 relative border-2 border-dashed rounded-xl p-8 text-center transition-all duration-300"
@@ -11,7 +12,7 @@
             : isDragging
               ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
               : 'border-gray-300 dark:border-gray-600 hover:border-primary-400 dark:hover:border-primary-500 cursor-pointer',
-        isUploading ? 'pointer-events-none opacity-60' : ''
+        isUploading ? 'opacity-90' : ''
       ]"
       @click="triggerFileInput"
       @dragover.prevent="handleDragOver"
@@ -20,13 +21,33 @@
       tabindex="0"
       @keydown.enter.self="triggerFileInput"
     >
-      <!-- 上传中遮罩 -->
-      <div v-if="isUploading" class="absolute inset-0 flex items-center justify-center bg-white/80 dark:bg-gray-800/80 rounded-xl z-10">
-        <div class="flex flex-col items-center">
-          <Loading size="lg" />
-          <span class="mt-3 text-gray-600 dark:text-gray-400">
+      <!-- 上传中遮罩（带单文件进度条与取消按钮） -->
+      <div
+        v-if="isUploading"
+        class="absolute inset-0 flex items-center justify-center bg-white/90 dark:bg-gray-800/90 backdrop-blur-sm rounded-xl z-10 px-6"
+        @click.stop
+      >
+        <div class="flex flex-col items-center w-full max-w-xs">
+          <Loading size="md" />
+          <span class="mt-2.5 text-sm font-medium text-gray-700 dark:text-gray-200">
             {{ uploadProgress }}
           </span>
+          <div class="w-full mt-2.5 bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
+            <div
+              class="bg-primary-500 h-2 rounded-full transition-all duration-150"
+              :style="{ width: `${currentFilePercent}%` }"
+            ></div>
+          </div>
+          <div class="mt-2 w-full flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+            <span class="tabular-nums">{{ currentFilePercent }}%</span>
+            <button
+              type="button"
+              class="text-red-600 dark:text-red-400 hover:underline font-medium"
+              @click.stop="cancelLocalUpload"
+            >
+              取消上传
+            </button>
+          </div>
         </div>
       </div>
 
@@ -119,6 +140,64 @@
         class="hidden"
         @change="handleFileSelect"
       />
+    </div>
+    </div>
+
+    <!-- 最近上传快捷复制条 -->
+    <div
+      v-if="recentUploads.length > 0"
+      class="card p-3 sm:p-4 bg-white/95 dark:bg-gray-800/95"
+    >
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+          最近上传（{{ recentUploads.length }} 项，点击即复制）
+        </span>
+        <button
+          type="button"
+          aria-label="收起最近上传"
+          class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+          @click="recentUploads = []"
+        >
+          <Icon name="heroicons:x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+      <div class="divide-y divide-gray-100 dark:divide-gray-700/70">
+        <div
+          v-for="item in recentUploads"
+          :key="item.id || item.uuid || item.filename"
+          class="py-1.5 flex flex-wrap items-center justify-between gap-2 text-sm"
+        >
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <span
+              class="px-1.5 py-0.5 text-[11px] rounded font-medium shrink-0"
+              :class="isItemRestricted(item)
+                ? 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                : 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300'"
+            >
+              {{ isItemRestricted(item) ? '查看页' : '公开' }}
+            </span>
+            <span class="truncate text-gray-700 dark:text-gray-200" :title="item.originalName || item.filename">
+              {{ item.originalName || item.filename }}
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              class="px-2.5 py-1 text-xs rounded-md bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 hover:bg-primary-100 dark:hover:bg-primary-900/50 transition-colors"
+              @click="copyRecentLink(item, 'direct')"
+            >
+              {{ isItemRestricted(item) ? '复制查看页' : '复制直链' }}
+            </button>
+            <button
+              type="button"
+              class="px-2.5 py-1 text-xs rounded-md bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+              @click="copyRecentLink(item, 'markdown')"
+            >
+              Markdown
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- URL上传弹窗 -->
@@ -232,7 +311,10 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { formatFileSize } from '~/utils/format'
 import { useAuthStore } from '~/stores/auth'
 import { useMediaStore } from '~/stores/media'
+import { useSettingsStore } from '~/stores/settings'
 import { importUrls, readImportEvents } from '../../shared/importEvents.js'
+import { formatMediaLink } from '../../shared/mediaLinks.js'
+import { copyToClipboard } from '~/utils/clipboard'
 import { useToastStore } from '~/stores/toast'
 
 // 延迟函数
@@ -240,6 +322,7 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
 const authStore = useAuthStore()
 const mediaStore = useMediaStore()
+const settingsStore = useSettingsStore()
 
 const toastStore = useToastStore()
 
@@ -247,6 +330,10 @@ const fileInput = ref(null)
 const isDragging = ref(false)
 const isUploading = ref(false)
 const uploadProgress = ref('上传中...')
+const currentFilePercent = ref(0)
+const recentUploads = ref([])
+let activeUploadXhr = null
+let uploadCancelled = false
 const configLoaded = ref(false)
 const showAllFormats = ref(false)
 // URL 导入成功数（组件级，handleSSEEvent 与 finally 均可访问——H3 修复作用域）
@@ -411,30 +498,79 @@ function validateFile(file) {
   return { valid: true }
 }
 
-// 上传单个文件
-async function uploadSingleFile(file, audience) {
-  const formData = new FormData()
-  formData.append('file', file)
-  if (authStore.isAuthenticated) formData.append('visibility', audience)
+function isItemRestricted(item) {
+  return item?.visibility === 'private' || ['pending', 'failed'].includes(item?.moderationStatus)
+}
 
-  const url = authStore.isAuthenticated ? '/api/upload/private' : '/api/upload/public'
-  const headers = authStore.isAuthenticated ? { ...authStore.authHeader } : {}
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: formData
-  })
-
-  let data = null
-  try { data = await response.json() } catch {}
-
-  if (response.ok && data?.success) {
-    return { success: true, filename: file.name }
-  } else {
-    const fallback = response.status === 413 ? '文件体积超出服务器限制' : (response.status >= 500 ? `服务器异常（HTTP ${response.status}）` : '上传失败')
-    return { success: false, filename: file.name, error: data?.message || fallback }
+async function copyRecentLink(item, format = 'direct') {
+  const origin = settingsStore.appSettings.siteUrl || (typeof window !== 'undefined' ? window.location.origin : '')
+  const text = formatMediaLink(item, format, origin)
+  try {
+    await copyToClipboard(text)
+    toastStore.success(format === 'markdown' ? 'Markdown 链接已复制' : '链接已复制')
+  } catch {
+    toastStore.error('复制失败')
   }
+}
+
+function cancelLocalUpload() {
+  uploadCancelled = true
+  if (activeUploadXhr) {
+    activeUploadXhr.abort()
+    activeUploadXhr = null
+  }
+}
+
+// 上传单个文件（基于 XMLHttpRequest 提供实时百分比进度与中途取消能力）
+function uploadSingleFile(file, audience) {
+  return new Promise((resolve) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    if (authStore.isAuthenticated) formData.append('visibility', audience)
+
+    const url = authStore.isAuthenticated ? '/api/upload/private' : '/api/upload/public'
+    const xhr = new XMLHttpRequest()
+    activeUploadXhr = xhr
+    currentFilePercent.value = 0
+
+    xhr.open('POST', url, true)
+    if (authStore.isAuthenticated && authStore.authHeader?.Authorization) {
+      xhr.setRequestHeader('Authorization', authStore.authHeader.Authorization)
+    }
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        currentFilePercent.value = Math.min(99, Math.round((evt.loaded / evt.total) * 100))
+      }
+    }
+
+    xhr.onload = () => {
+      activeUploadXhr = null
+      currentFilePercent.value = 100
+      let data = null
+      try { data = JSON.parse(xhr.responseText || '{}') } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && data?.success) {
+        resolve({ success: true, filename: file.name, media: data.data || null })
+      } else {
+        const fallback = xhr.status === 413
+          ? '文件体积超出服务器限制'
+          : (xhr.status >= 500 ? `服务器异常（HTTP ${xhr.status}）` : '上传失败')
+        resolve({ success: false, filename: file.name, error: data?.message || fallback })
+      }
+    }
+
+    xhr.onabort = () => {
+      activeUploadXhr = null
+      resolve({ success: false, aborted: true, filename: file.name, error: '已取消上传' })
+    }
+
+    xhr.onerror = () => {
+      activeUploadXhr = null
+      resolve({ success: false, filename: file.name, error: '网络错误，上传失败' })
+    }
+
+    xhr.send(formData)
+  })
 }
 
 // 上传多个文件（串行上传，避免浏览器并发限制导致失败）
@@ -472,12 +608,16 @@ async function uploadFiles(files) {
   }
 
   isUploading.value = true
+  uploadCancelled = false
+  currentFilePercent.value = 0
   let successCount = 0
   let failCount = 0
+  const uploadedItems = []
 
   try {
     // 串行上传，每次间隔 100ms 避免给服务器造成压力
     for (let i = 0; i < validFiles.length; i++) {
+      if (uploadCancelled) break
       const file = validFiles[i]
       uploadProgress.value = `上传中 (${i + 1}/${validFiles.length})...`
 
@@ -487,8 +627,13 @@ async function uploadFiles(files) {
       }
       try {
         const result = await uploadSingleFile(file, audience)
+        if (result.aborted) {
+          toastStore.success('已取消上传')
+          break
+        }
         if (result.success) {
           successCount++
+          if (result.media) uploadedItems.unshift(result.media)
         } else {
           failCount++
           toastStore.error(`${result.filename}: ${result.error}`)
@@ -499,13 +644,16 @@ async function uploadFiles(files) {
       }
 
       // 如果不是最后一个文件，等待 100ms 再上传下一个
-      if (i < validFiles.length - 1) {
+      if (i < validFiles.length - 1 && !uploadCancelled) {
         await delay(100)
       }
     }
 
-    // 显示最终结果
+    // 显示最终结果与最近上传快捷复制条
     if (successCount > 0) {
+      if (uploadedItems.length > 0) {
+        recentUploads.value = [...uploadedItems, ...recentUploads.value].slice(0, 5)
+      }
       if (failCount > 0) {
         toastStore.success(`成功上传 ${successCount} 项，失败 ${failCount} 项`)
       } else {
@@ -518,6 +666,9 @@ async function uploadFiles(files) {
     toastStore.error('上传失败，请稍后重试')
   } finally {
     isUploading.value = false
+    uploadCancelled = false
+    activeUploadXhr = null
+    currentFilePercent.value = 0
     uploadProgress.value = '上传中...'
   }
 }
@@ -692,6 +843,7 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('paste', globalPasteHandler)
   sseAbortController?.abort()
+  activeUploadXhr?.abort()
 })
 </script>
 

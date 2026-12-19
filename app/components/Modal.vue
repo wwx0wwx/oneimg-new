@@ -16,6 +16,8 @@
               {{ title }}
             </h3>
             <button
+              type="button"
+              aria-label="关闭"
               @click="close"
               class="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition-colors"
             >
@@ -54,6 +56,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import { useBodyScrollLock } from '~/composables/useBodyScrollLock'
 const props = defineProps({
   onConfirm: Function,
   visible: {
@@ -92,6 +95,7 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 const confirming = ref(false)
+useBodyScrollLock(() => props.visible)
 async function handleConfirm() {
   if (confirming.value || props.confirmDisabled) return
   confirming.value = true

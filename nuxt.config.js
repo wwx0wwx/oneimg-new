@@ -38,7 +38,7 @@ export default defineNuxtConfig({
       // 显式枚举全部使用中的图标（scan 对 layouts 等目录覆盖不全时兜底），
       // 新增图标请同步此清单
       icons: [
-      "heroicons:arrow-down-tray",      "heroicons:arrow-left-on-rectangle",      "heroicons:arrow-path",      "heroicons:arrow-right-on-rectangle",      "heroicons:arrow-up",      "heroicons:bell",      "heroicons:chart-bar",      "heroicons:chat-bubble-left-right",      "heroicons:check-circle",      "heroicons:check-solid",      "heroicons:clipboard-document",      "heroicons:clock",      "heroicons:cloud-arrow-up",      "heroicons:code-bracket",      "heroicons:cog-6-tooth",      "heroicons:envelope",      "heroicons:exclamation-circle",      "heroicons:exclamation-triangle",      "heroicons:eye",      "heroicons:eye-slash",      "heroicons:globe-alt",      "heroicons:home",      "heroicons:information-circle",      "heroicons:link",      "heroicons:lock-closed",      "heroicons:megaphone",      "heroicons:moon-solid",      "heroicons:no-symbol",      "heroicons:paper-airplane",      "heroicons:photo",      "heroicons:play",      "heroicons:rocket-launch",      "heroicons:shield-exclamation",      "heroicons:sparkles",      "heroicons:sun-solid",      "heroicons:trash",      "heroicons:user",      "heroicons:users",      "heroicons:key",      "heroicons:x-circle",      "heroicons:x-mark"
+      "heroicons:arrow-down-tray",      "heroicons:arrow-left-on-rectangle",      "heroicons:arrow-path",      "heroicons:arrow-right-on-rectangle",      "heroicons:arrow-top-right-on-square",      "heroicons:arrow-up",      "heroicons:arrow-uturn-left",      "heroicons:bars-3",      "heroicons:bell",      "heroicons:chart-bar",      "heroicons:chat-bubble-left-right",      "heroicons:check-circle",      "heroicons:check-solid",      "heroicons:chevron-left",      "heroicons:chevron-right",      "heroicons:clipboard-document",      "heroicons:clock",      "heroicons:cloud-arrow-up",      "heroicons:code-bracket",      "heroicons:cog-6-tooth",      "heroicons:envelope",      "heroicons:exclamation-circle",      "heroicons:exclamation-triangle",      "heroicons:eye",      "heroicons:eye-slash",      "heroicons:globe-alt",      "heroicons:home",      "heroicons:information-circle",      "heroicons:link",      "heroicons:lock-closed",      "heroicons:magnifying-glass",      "heroicons:megaphone",      "heroicons:moon-solid",      "heroicons:no-symbol",      "heroicons:paper-airplane",      "heroicons:photo",      "heroicons:play",      "heroicons:rocket-launch",      "heroicons:shield-exclamation",      "heroicons:sparkles",      "heroicons:sun-solid",      "heroicons:trash",      "heroicons:user",      "heroicons:users",      "heroicons:key",      "heroicons:x-circle",      "heroicons:x-mark"
       ]
     }
   },
@@ -70,8 +70,10 @@ export default defineNuxtConfig({
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
         { name: 'description', content: 'OneImg：简单易用的个人媒体床' }
+      ],
+      link: [
+        { rel: 'icon', type: 'image/png', href: '/favicon.png' }
       ]
-      // favicon 由客户端动态设置，避免页面刷新时闪动
     }
   },
 

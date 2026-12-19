@@ -33,16 +33,53 @@
             </div>
           </div>
 
-          <details v-for="group in ['trash', 'failed']" :key="group">
-            <summary class="cursor-pointer">{{ group === 'trash' ? '查看和恢复已删除文件' : '待人工处理的审核任务' }}（{{ audit[group].length }}）</summary>
-            <ul class="max-h-72 overflow-y-auto">
-              <li v-for="row in audit[group]" :key="row.id" class="flex justify-between py-2 gap-3">
-                <span class="break-all">{{ row.name }} {{ formatFileSize(row.size) }}
-                  <small v-if="row.deletedAt">到期 {{ expiry(row.deletedAt) }}</small>
-                </span>
+          <details
+            v-for="group in ['trash', 'failed']"
+            :key="group"
+            class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
+          >
+            <summary class="cursor-pointer select-none px-4 py-3 bg-gray-50 dark:bg-gray-800/50 text-sm font-medium text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+              {{ group === 'trash' ? '查看和恢复已删除文件' : '待人工处理的审核任务' }}（{{ audit[group].length }}）
+            </summary>
+            <div v-if="audit[group].length === 0" class="px-4 py-6 text-center text-sm text-gray-500 dark:text-gray-400">
+              {{ group === 'trash' ? '回收站暂无文件' : '暂无待人工处理的审核任务' }}
+            </div>
+            <ul v-else class="max-h-72 overflow-y-auto divide-y divide-gray-200 dark:divide-gray-700 px-4">
+              <li v-for="row in audit[group]" :key="row.id" class="flex flex-wrap items-center justify-between py-3 gap-3">
+                <div class="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    class="text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline text-left break-all"
+                    @click="previewAuditRow(row, group)"
+                  >
+                    {{ row.name }}
+                  </button>
+                  <div class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>{{ formatFileSize(row.size) }}</span>
+                    <span v-if="row.width && row.height">{{ row.width }}×{{ row.height }}</span>
+                    <span v-if="row.deletedAt">到期 {{ expiry(row.deletedAt) }}</span>
+                  </div>
+                </div>
                 <div class="flex items-center gap-2 shrink-0">
-                  <button class="btn-secondary shrink-0" @click="recover(row, group)">{{ group === 'trash' ? '恢复' : '重新送审' }}</button>
-                  <button v-if="group === 'failed'" class="btn-primary shrink-0 text-sm" @click="recover(row, 'approve')">人工放行</button>
+                  <button
+                    v-if="row.previewUrl"
+                    type="button"
+                    class="btn-secondary shrink-0 text-sm py-1.5 px-3"
+                    @click="previewAuditRow(row, group)"
+                  >
+                    预览
+                  </button>
+                  <button type="button" class="btn-secondary shrink-0 text-sm py-1.5 px-3" @click="recover(row, group)">
+                    {{ group === 'trash' ? '恢复' : '重新送审' }}
+                  </button>
+                  <button
+                    v-if="group === 'failed'"
+                    type="button"
+                    class="btn-primary shrink-0 text-sm py-1.5 px-3"
+                    @click="recover(row, 'approve')"
+                  >
+                    人工放行
+                  </button>
                 </div>
               </li>
             </ul>
@@ -59,7 +96,7 @@
                 {{ loadingStats ? '刷新中...' : '刷新统计' }}
               </button>
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
                 <p class="text-sm text-gray-500 dark:text-gray-400">活跃媒体</p>
                 <p class="text-xl font-semibold text-gray-900 dark:text-white">{{ stats.totalImages }}</p>
@@ -256,56 +293,71 @@
       @close="closeNsfwPreview"
     >
       <div class="space-y-4">
-        <div class="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
+        <div v-if="previewMode === 'nsfw'" class="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
           <p class="text-sm text-red-600 dark:text-red-400 flex items-center gap-2">
             <Icon name="heroicons:exclamation-triangle" class="w-5 h-5" />
             <span>该媒体被标记为违规</span>
           </p>
         </div>
+        <div v-else-if="previewMode === 'failed'" class="p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg">
+          <p class="text-sm text-amber-700 dark:text-amber-300 flex items-center gap-2">
+            <Icon name="heroicons:exclamation-circle" class="w-5 h-5" />
+            <span>该媒体审核失败或待人工决定，核对内容后再选择放行或重审</span>
+          </p>
+        </div>
+        <div v-else-if="previewMode === 'trash'" class="p-3 bg-gray-100 dark:bg-gray-800 rounded-lg">
+          <p class="text-sm text-gray-600 dark:text-gray-300">
+            该媒体位于回收站中，可核对后决定是否恢复
+          </p>
+        </div>
 
-        <div class="relative bg-gray-100 dark:bg-gray-800 rounded-lg overflow-hidden p-4">
+        <div class="relative bg-gray-100 dark:bg-gray-800 rounded-lg overflow-hidden p-4 min-h-[120px] flex items-center justify-center">
           <video
-            v-if="previewingMedia?.mediaType === 'video'"
+            v-if="previewingMedia?.mediaType === 'video' && resolvedPreviewSrc"
             :src="resolvedPreviewSrc"
             class="max-w-full max-h-96 mx-auto object-contain"
             controls
             @error="handlePreviewError"
           ></video>
           <img
-            v-else-if="previewingMedia"
+            v-else-if="previewingMedia && resolvedPreviewSrc"
             :src="resolvedPreviewSrc"
             :alt="previewingMedia.originalName"
             class="max-w-full max-h-96 mx-auto object-contain"
             @error="handlePreviewError"
           />
+          <Loading v-else size="md" />
         </div>
 
         <div v-if="previewingMedia" class="text-sm text-gray-600 dark:text-gray-400 space-y-1">
           <p><strong>文件名：</strong>{{ previewingMedia.originalName || previewingMedia.filename }}</p>
           <p><strong>媒体类型：</strong>{{ previewingMedia.mediaType === 'video' ? '视频' : '图片' }}</p>
-          <p><strong>尺寸：</strong>{{ previewingMedia.width || 0 }}x{{ previewingMedia.height || 0 }}</p>
+          <p v-if="previewingMedia.width && previewingMedia.height"><strong>尺寸：</strong>{{ previewingMedia.width }}x{{ previewingMedia.height }}</p>
           <p><strong>大小：</strong>{{ formatFileSize(previewingMedia.size) }}</p>
-          <p><strong>上传时间：</strong>{{ formatDateTime(previewingMedia.uploadedAt) }}</p>
-          <p><strong>上传方式：</strong>{{ previewingMedia.uploadedByType }}</p>
+          <p v-if="previewingMedia.uploadedAt"><strong>上传时间：</strong>{{ formatDateTime(previewingMedia.uploadedAt) }}</p>
+          <p v-if="previewingMedia.uploadedByType"><strong>上传方式：</strong>{{ previewingMedia.uploadedByType }}</p>
           <p v-if="previewingMedia.moderationScore">
             <strong>风险分数：</strong>
             <span class="text-red-600 dark:text-red-400">{{ (previewingMedia.moderationScore * 100).toFixed(1) }}%</span>
           </p>
-          <p><strong>状态：</strong>
+          <p v-if="previewMode === 'nsfw'"><strong>状态：</strong>
             <span :class="previewingMedia.isDeleted ? 'text-red-600 dark:text-red-400' : 'text-orange-600 dark:text-orange-400'">
               {{ previewingMedia.isDeleted ? '已软删除' : '违规标记' }}
             </span>
           </p>
         </div>
 
-        <div class="flex items-center justify-end gap-3 pt-2 border-t border-gray-200 dark:border-gray-700">
+        <div class="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-gray-200 dark:border-gray-700">
           <button
+            type="button"
             @click="closeNsfwPreview"
             class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
           >
             关闭
           </button>
           <button
+            v-if="previewMode === 'nsfw'"
+            type="button"
             @click="unmarkNsfwMedia"
             :disabled="unmarkingNsfw"
             class="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
@@ -313,6 +365,30 @@
             <Icon v-if="unmarkingNsfw" name="heroicons:arrow-path" class="animate-spin w-4 h-4" />
             <Icon v-else name="heroicons:check-circle" class="w-4 h-4" />
             {{ unmarkingNsfw ? '处理中...' : '标记为非违规' }}
+          </button>
+          <template v-else-if="previewMode === 'failed'">
+            <button
+              type="button"
+              class="btn-secondary text-sm"
+              @click="recoverFromPreview('failed')"
+            >
+              重新送审
+            </button>
+            <button
+              type="button"
+              class="btn-primary text-sm"
+              @click="recoverFromPreview('approve')"
+            >
+              人工放行
+            </button>
+          </template>
+          <button
+            v-else-if="previewMode === 'trash'"
+            type="button"
+            class="btn-primary text-sm"
+            @click="recoverFromPreview('trash')"
+          >
+            恢复文件
           </button>
         </div>
       </div>
@@ -369,6 +445,7 @@ const nsfwPagination = reactive({
 })
 const showNsfwPreviewModal = ref(false)
 const previewingMedia = ref(null)
+const previewMode = ref('nsfw') // 'nsfw' | 'failed' | 'trash'
 // 违规媒体预览走 /api/images/preview（需要管理员凭证），<img> 带不了头：
 // 统一经 useMediaSrc 用带凭证的 fetch 解析出可用的 Blob URL
 const previewSrc = useMediaSrc(() => previewingMedia.value)
@@ -493,8 +570,22 @@ function loadNsfwPage(page) {
 }
 
 function previewNsfwMedia(item) {
+  previewMode.value = 'nsfw'
   previewingMedia.value = { ...item }
   showNsfwPreviewModal.value = true
+}
+
+function previewAuditRow(row, group) {
+  previewMode.value = group
+  previewingMedia.value = { ...row }
+  showNsfwPreviewModal.value = true
+}
+
+async function recoverFromPreview(group) {
+  if (!previewingMedia.value) return
+  const target = previewingMedia.value
+  closeNsfwPreview()
+  await recover(target, group)
 }
 
 function closeNsfwPreview() {

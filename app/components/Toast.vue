@@ -1,12 +1,12 @@
 <template>
   <Teleport to="body">
-    <div class="fixed top-4 right-4 z-50 flex flex-col gap-2">
+    <div class="fixed top-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none">
       <TransitionGroup name="toast">
         <div
           v-for="toast in toasts"
           :key="toast.id"
           :class="[
-            'px-4 py-3 rounded-lg shadow-lg flex items-center gap-3 min-w-[280px] max-w-[400px]',
+            'pointer-events-auto px-4 py-3 rounded-lg shadow-lg flex items-center gap-3 min-w-[280px] max-w-[400px]',
             typeClasses[toast.type]
           ]"
         >
@@ -31,6 +31,8 @@
 
           <!-- 关闭按钮 -->
           <button
+            type="button"
+            aria-label="关闭通知"
             @click="toastStore.remove(toast.id)"
             class="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity"
           >

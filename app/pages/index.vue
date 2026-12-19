@@ -51,28 +51,54 @@
       </div>
 
       <div v-else class="space-y-4">
-        <!-- 基础筛选条（搜索文件名 / 类型 / 可见性） -->
-        <div v-if="mediaStore.mediaItems.length > 1 || filterKeyword || filterType !== 'all' || filterVisibility !== 'all'" class="flex flex-wrap items-center gap-2">
-          <input
-            v-model="filterKeyword"
-            type="search"
-            class="input !w-auto min-w-[180px] flex-1 sm:flex-none text-sm"
-            placeholder="搜索已加载文件名..."
-            aria-label="搜索已加载文件名"
-          />
-          <select v-model="filterType" class="input !w-auto text-sm" aria-label="筛选类型">
-            <option value="all">全部类型</option>
-            <option value="image">仅图片</option>
-            <option value="video">仅视频</option>
-          </select>
-          <select v-if="authStore.isAuthenticated" v-model="filterVisibility" class="input !w-auto text-sm" aria-label="筛选可见性">
-            <option value="all">全部可见性</option>
-            <option value="public">公开</option>
-            <option value="private">私有</option>
-          </select>
+        <!-- 基础筛选条（搜索文件名 / 类型 / 可见性 + 状态计数与一键重置） -->
+        <div v-if="mediaStore.mediaItems.length > 1 || isFiltering" class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            <input
+              v-model="filterKeyword"
+              type="search"
+              class="input !w-auto min-w-[180px] flex-1 sm:flex-none text-sm"
+              placeholder="搜索已加载文件名..."
+              aria-label="搜索已加载文件名"
+            />
+            <select v-model="filterType" class="input !w-auto text-sm" aria-label="筛选类型">
+              <option value="all">全部类型</option>
+              <option value="image">仅图片</option>
+              <option value="video">仅视频</option>
+            </select>
+            <select v-if="authStore.isAuthenticated" v-model="filterVisibility" class="input !w-auto text-sm" aria-label="筛选可见性">
+              <option value="all">全部可见性</option>
+              <option value="public">公开</option>
+              <option value="private">私有</option>
+            </select>
+            <button
+              v-if="isFiltering"
+              type="button"
+              class="btn-secondary text-sm py-2 px-3"
+              @click="resetFilters"
+            >
+              重置筛选
+            </button>
+          </div>
+          <div class="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+            已加载 {{ mediaStore.mediaItems.length }} / 共 {{ mediaStore.pagination.total || mediaStore.mediaItems.length }} 项
+            <span v-if="isFiltering"> · 命中 {{ filteredMediaItems.length }} 项</span>
+          </div>
         </div>
-        <div v-if="filteredMediaItems.length === 0" class="text-center py-12 text-gray-500 dark:text-gray-400">
-          没有匹配当前筛选条件的已加载媒体
+        <div v-if="filteredMediaItems.length === 0" class="text-center py-12 text-gray-500 dark:text-gray-400 space-y-3">
+          <p>没有匹配当前筛选条件的已加载媒体</p>
+          <div class="flex items-center justify-center gap-2">
+            <button v-if="isFiltering" type="button" class="btn-secondary text-sm" @click="resetFilters">重置筛选</button>
+            <button
+              v-if="mediaStore.hasMore"
+              type="button"
+              class="btn-primary text-sm"
+              :disabled="mediaStore.loading"
+              @click="mediaStore.loadMore"
+            >
+              {{ mediaStore.loading ? '加载中...' : '加载更多继续查找' }}
+            </button>
+          </div>
         </div>
         <div v-else class="masonry-container">
           <div v-for="(column, columnIndex) in mediaColumns" :key="columnIndex" class="masonry-column">
@@ -101,10 +127,15 @@
       :visible="viewerVisible"
       :src="viewerMedia?.url || ''"
       :media="viewerMedia"
-      :alt="viewerMedia?.filename || ''"
+      :alt="viewerMedia?.originalName || viewerMedia?.filename || ''"
       :info="viewerMediaInfo"
       :media-type="viewerMedia?.mediaType || 'image'"
       :poster="viewerMedia?.poster || ''"
+      :has-prev="viewerIndex > 0"
+      :has-next="viewerIndex >= 0 && viewerIndex < filteredMediaItems.length - 1"
+      :counter-text="viewerCounterText"
+      @prev="stepViewer(-1)"
+      @next="stepViewer(1)"
       @close="closeViewer"
     />
 
@@ -324,12 +355,35 @@ const mediaColumns = computed(() => {
   return columns
 })
 
+function resetFilters() {
+  filterKeyword.value = ''
+  filterType.value = 'all'
+  filterVisibility.value = 'all'
+}
+
+const viewerIndex = computed(() => {
+  if (!viewerMedia.value) return -1
+  return filteredMediaItems.value.findIndex(item => item.id === viewerMedia.value.id)
+})
+
+const viewerCounterText = computed(() => {
+  if (viewerIndex.value < 0 || filteredMediaItems.value.length <= 1) return ''
+  return `${viewerIndex.value + 1} / ${filteredMediaItems.value.length}`
+})
+
+function stepViewer(delta) {
+  const nextIdx = viewerIndex.value + delta
+  if (nextIdx >= 0 && nextIdx < filteredMediaItems.value.length) {
+    viewerMedia.value = filteredMediaItems.value[nextIdx]
+  }
+}
+
 const viewerMediaInfo = computed(() => {
   if (!viewerMedia.value) return ''
-  const { filename, width, height, size, mediaType } = viewerMedia.value
+  const { originalName, filename, width, height, size, mediaType } = viewerMedia.value
   const dimensionText = width && height ? `${width}×${height} · ` : ''
   const typeText = mediaType === 'video' ? '视频' : '图片'
-  return `${filename} · ${typeText} · ${dimensionText}${formatFileSize(size)}`
+  return `${originalName || filename} · ${typeText} · ${dimensionText}${formatFileSize(size)}`
 })
 
 // 链接格式化统一使用 shared/mediaLinks，优先采用后台配置的 siteUrl

@@ -93,61 +93,39 @@
       </div>
     </div>
 
-    <!-- 悬浮信息栏 -->
+    <!-- 悬浮信息栏（移动端默认柔和显示，桌面端悬停显示；右侧预留菜单按钮宽度） -->
     <div
-      class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent p-3 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
+      class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-3 pr-12 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
     >
       <!-- 图片信息 -->
-      <div class="text-white text-xs truncate" :title="image.filename">
+      <div class="text-white text-xs truncate" :title="image.originalName || image.filename">
         {{ image.originalName || image.filename }}
       </div>
-      <div class="text-white/70 text-xs mt-1">
+      <div class="text-white/75 text-xs mt-0.5">
         <span v-if="image.width && image.height">{{ image.width }}×{{ image.height }} · </span>{{ formatFileSize(image.size) }}
       </div>
     </div>
 
-    <!-- 媒体格式标签 -->
+    <!-- 媒体状态与格式标签（合并审核状态，按可见性/状态分色，消除左下角重复徽章） -->
     <div
-      class="absolute top-2 right-2 px-1.5 py-0.5 text-white text-xs rounded font-medium flex items-center gap-1"
+      class="absolute top-2 right-2 px-1.5 py-0.5 text-white text-xs rounded font-medium flex items-center gap-1 backdrop-blur-sm shadow-sm"
       :class="[
-        isVideo ? 'bg-purple-500' : 'bg-green-500',
+        badgeColorClass,
         { 'right-20': image.isDeleted && selectable }
       ]"
     >
-      <Icon v-if="isVideo" name="heroicons:play" class="w-3 h-3" />
-      {{ image.moderationStatus === 'failed' ? '审核失败' : (image.moderationStatus === 'pending' ? '待审核' : (image.visibility === 'private' ? '私有' : '公开')) }} · {{ isVideo ? (image.format || 'video').toUpperCase() : (image.isWebp ? 'WEBP' : (image.format || 'IMG').toUpperCase()) }}
+      <Icon v-if="image.moderationStatus === 'pending' || image.moderationStatus === 'processing'" name="heroicons:arrow-path" class="w-3 h-3 animate-spin" />
+      <Icon v-else-if="image.moderationStatus === 'failed'" name="heroicons:exclamation-circle" class="w-3 h-3" />
+      <Icon v-else-if="isVideo" name="heroicons:play" class="w-3 h-3" />
+      {{ badgeStatusLabel }} · {{ isVideo ? (image.format || 'video').toUpperCase() : (image.isWebp ? 'WEBP' : (image.format || 'IMG').toUpperCase()) }}
     </div>
 
-    <button class="absolute z-10 bottom-2 right-2 px-2 rounded bg-black/60 text-white" aria-label="更多操作"
-      @click.stop="handleContextMenu">•••</button>
-
-    <!-- 审核状态指示器 (管理员可见) -->
-    <div
-      v-if="selectable && image.moderationStatus && image.moderationStatus !== 'completed'"
-      class="absolute bottom-2 left-2 z-10"
-    >
-      <div
-        v-if="image.moderationStatus === 'pending'"
-        class="px-2 py-1 bg-yellow-500/80 text-white text-xs rounded flex items-center gap-1"
-      >
-        <Icon name="heroicons:arrow-path" class="w-3 h-3 animate-spin" />
-        待审核
-      </div>
-      <div
-        v-else-if="image.moderationStatus === 'processing'"
-        class="px-2 py-1 bg-blue-500/80 text-white text-xs rounded flex items-center gap-1"
-      >
-        <Icon name="heroicons:arrow-path" class="w-3 h-3 animate-spin" />
-        审核中
-      </div>
-      <div
-        v-else-if="image.moderationStatus === 'failed'"
-        class="px-2 py-1 bg-red-600 text-white text-xs rounded flex items-center gap-1 shadow-md"
-      >
-        <Icon name="heroicons:exclamation-circle" class="w-3 h-3" />
-        审核失败
-      </div>
-    </div>
+    <button
+      type="button"
+      class="absolute z-10 bottom-2 right-2 px-2 py-0.5 rounded bg-black/60 hover:bg-black/80 text-white text-xs transition-colors"
+      aria-label="更多操作"
+      @click.stop="handleContextMenu"
+    >•••</button>
   </div>
 </template>
 
@@ -177,6 +155,20 @@ const mediaStore = useMediaStore()
 
 const isVideo = computed(() => props.image.mediaType === 'video')
 
+const badgeStatusLabel = computed(() => {
+  if (props.image.moderationStatus === 'failed') return '审核失败'
+  if (props.image.moderationStatus === 'pending') return '待审核'
+  if (props.image.moderationStatus === 'processing') return '审核中'
+  return props.image.visibility === 'private' ? '私有' : '公开'
+})
+
+const badgeColorClass = computed(() => {
+  if (props.image.moderationStatus === 'failed') return 'bg-red-600/90'
+  if (props.image.moderationStatus === 'pending' || props.image.moderationStatus === 'processing') return 'bg-amber-500/90'
+  if (props.image.visibility === 'private') return 'bg-slate-700/90'
+  return isVideo.value ? 'bg-purple-600/90' : 'bg-emerald-600/90'
+})
+
 // 私有媒体直链需要 Bearer 头，<img> 标签带不了：改用带凭证的 fetch + Blob URL
 const mediaSrc = useMediaSrc(() => props.image)
 
@@ -184,10 +176,12 @@ const mediaSrc = useMediaSrc(() => props.image)
 const imageLoaded = ref(false)
 const imageError = ref(false)
 
-// 计算图片宽高比的 padding（用于占位）
+// 计算图片宽高比的 padding（钳制在 45%–180%，避免超长截图撑坏瀑布流列高）
 const aspectRatioPadding = computed(() => {
   if (props.image.width && props.image.height) {
-    return `${(props.image.height / props.image.width) * 100}%`
+    const ratio = (props.image.height / props.image.width) * 100
+    const clamped = Math.min(180, Math.max(45, ratio))
+    return `${clamped.toFixed(2)}%`
   }
   if (isVideo.value) {
     return '56.25%'

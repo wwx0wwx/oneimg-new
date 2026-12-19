@@ -33,20 +33,20 @@
               placeholder="留空则使用默认图标"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              输入图片 URL，留空则显示默认图标
+              输入图片 URL，留空则显示内置默认 Logo
             </p>
 
             <!-- Logo 预览 -->
-            <div v-if="appSettings.appLogo" class="mt-3 flex items-center gap-3">
+            <div class="mt-3 flex items-center gap-3">
               <span class="text-sm text-gray-600 dark:text-gray-400">预览：</span>
               <img
-                :src="appSettings.appLogo"
+                :src="appSettings.appLogo || '/logo.png'"
                 alt="Logo 预览"
-                class="h-8 w-8 rounded-lg object-cover"
+                class="h-8 w-8 rounded-lg object-contain"
                 @load="logoError = false"
                 @error="logoError = true"
               />
-              <span v-if="logoError" class="text-sm text-red-500">图片加载失败</span>
+              <span v-if="appSettings.appLogo && logoError" class="text-sm text-red-500">图片加载失败</span>
             </div>
           </div>
 

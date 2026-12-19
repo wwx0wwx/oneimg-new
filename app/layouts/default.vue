@@ -20,29 +20,34 @@
     </div>
 
     <!-- 顶部导航栏 -->
-    <header class="sticky top-0 z-40 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-700">
+    <header ref="headerRef" class="sticky top-0 z-40 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-700">
       <div class="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8">
         <div class="flex items-center justify-between h-16 gap-2">
           <!-- 左侧：Logo + 应用名称 -->
           <NuxtLink to="/" class="flex items-center gap-2 sm:gap-3 hover:opacity-80 transition-opacity flex-shrink-0">
             <img
-              v-if="appLogo"
-              :src="appLogo"
+              :src="appLogo || '/logo.png'"
               :alt="appName"
-              class="h-8 w-8 rounded-lg object-cover"
+              class="h-8 w-8 rounded-lg object-contain"
             />
-            <div
-              v-else
-              class="h-8 w-8 rounded-lg bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center"
-            >
-              <Icon name="heroicons:photo" class="w-5 h-5 text-white" />
-            </div>
             <span class="text-lg sm:text-xl font-bold text-gray-900 dark:text-white whitespace-nowrap">{{ appName }}</span>
           </NuxtLink>
 
           <!-- 右侧：导航菜单 - 移动端使用展开式菜单 -->
-          <button class="sm:hidden btn-secondary" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">菜单</button>
-          <nav :class="menuOpen ? 'flex' : 'hidden'" class="absolute top-16 inset-x-0 flex-wrap p-3 bg-white dark:bg-gray-900 sm:bg-transparent sm:dark:bg-transparent sm:p-0 sm:static sm:flex items-center gap-2" @click="menuOpen = false">
+          <button
+            type="button"
+            class="sm:hidden btn-secondary flex items-center gap-1.5 text-sm px-3 py-1.5"
+            :aria-expanded="menuOpen"
+            @click.stop="menuOpen = !menuOpen"
+          >
+            <Icon :name="menuOpen ? 'heroicons:x-mark' : 'heroicons:bars-3'" class="w-4 h-4" />
+            <span>菜单</span>
+          </button>
+          <nav
+            :class="menuOpen ? 'flex' : 'hidden'"
+            class="absolute top-16 inset-x-0 flex-wrap p-3 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 shadow-lg sm:shadow-none sm:border-b-0 sm:bg-transparent sm:dark:bg-transparent sm:p-0 sm:static sm:flex items-center gap-2"
+            @click="menuOpen = false"
+          >
             <!-- 首页 -->
             <NuxtLink
               to="/"
@@ -176,6 +181,7 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const menuOpen = ref(false)
+const headerRef = ref(null)
 const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
 
@@ -213,9 +219,9 @@ function updateFavicon(url) {
   document.head.appendChild(link)
 }
 
-// 监听 appLogo 变化，立即更新 favicon
+// 监听 appLogo 变化，立即更新 favicon（未自定义时使用内置品牌图标）
 watch(appLogo, (newLogo) => {
-  if (newLogo) updateFavicon(newLogo)
+  updateFavicon(newLogo || '/favicon.png')
 }, { immediate: true })
 
 // 动态设置页面标题
@@ -233,8 +239,22 @@ watch(
   }
 )
 
+function handleOutsideMenuClick(event) {
+  if (menuOpen.value && headerRef.value && !headerRef.value.contains(event.target)) {
+    menuOpen.value = false
+  }
+}
+
+function handleMenuKeydown(event) {
+  if (event.key === 'Escape' && menuOpen.value) {
+    menuOpen.value = false
+  }
+}
+
 // 初始化
 onMounted(async () => {
+  document.addEventListener('click', handleOutsideMenuClick)
+  window.addEventListener('keydown', handleMenuKeydown)
   // 先获取公共应用设置（无需登录，包含背景图片等）
   await settingsStore.fetchPublicAppSettings()
 
@@ -253,6 +273,11 @@ onMounted(async () => {
     toastStore.error('当前使用初始密码，请立即修改')
     router.push('/settings#password')
   }
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleOutsideMenuClick)
+  window.removeEventListener('keydown', handleMenuKeydown)
 })
 
 // 登出处理

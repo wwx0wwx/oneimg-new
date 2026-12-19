@@ -4,13 +4,17 @@
       <!-- 登录卡片 -->
       <div class="card p-6">
         <!-- 标题 -->
-        <div class="text-center mb-4">
-          <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center">
-            <Icon name="heroicons:photo" class="w-8 h-8 text-white" />
+        <div class="text-center mb-5">
+          <div class="w-16 h-16 mx-auto mb-3 rounded-2xl bg-gray-50 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/80 flex items-center justify-center p-2 shadow-sm">
+            <img
+              :src="settings.appSettings.appLogo || '/logo.png'"
+              :alt="appName"
+              class="w-full h-full object-contain"
+            />
           </div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">OneImg 登录</h1>
-          <div class="mt-2 text-center text-sm text-gray-500 dark:text-gray-400">
-            <p>OneImg - 面向个人使用的媒体床</p>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ appName }} 登录</h1>
+          <div class="mt-1.5 text-center text-sm text-gray-500 dark:text-gray-400">
+            <p>面向个人使用的轻量媒体床</p>
           </div>
         </div>
 
@@ -86,10 +90,9 @@
             <span>{{ loading ? '登录中...' : '登录' }}</span>
           </button>
 
-          <p class="text-center text-xs text-gray-400 dark:text-gray-500">
-            账号由管理员分配 · 忘记密码请联系管理员重置
+          <p class="text-xs text-center text-gray-500 dark:text-gray-400">
+            {{ settings.appSettings.supportContact || '账号由管理员分配，如需账号或重置密码请联系站点管理员；首次部署请查阅服务端启动日志' }}
           </p>
-          <p class="text-xs text-center text-gray-500">{{ settings.appSettings.supportContact || '如需账号或重置密码，请联系站点管理员；首次部署请查阅服务端启动日志' }}</p>
         </form>
       </div>
     </div>
@@ -98,11 +101,12 @@
 
 <script setup>
 import { useSettingsStore } from '~/stores/settings'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useToastStore } from '~/stores/toast'
 
 const settings = useSettingsStore()
+const appName = computed(() => settings.appSettings.appName || 'OneImg')
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
