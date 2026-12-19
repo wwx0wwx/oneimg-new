@@ -18,12 +18,13 @@ export default defineEventHandler(async event => {
       { $set: { isDeleted: false, deletedAt: null, deletedBy: null, updatedAt } })
     if (result.numAffected) return { success: true }
   } else if (action === 'approve' && m.moderationStatus === 'failed' && !m.isDeleted) {
+    const nextVersion = Number(m.moderationVersion || 0) + 1
     const result = await db.images.update({ _id: m._id, moderationStatus: 'failed', isDeleted: false },
-      { $set: { moderationStatus: 'unmarked_by_admin', moderationChecked: true, unmarkedAt: updatedAt, unmarkedBy: admin.username, updatedAt } })
+      { $set: { moderationStatus: 'unmarked_by_admin', moderationChecked: true, moderationVersion: nextVersion, unmarkedAt: updatedAt, unmarkedBy: admin.username, updatedAt } })
     if (result.numAffected) {
       await db.moderationTasks.update(
         { imageId: m._id, status: { $in: ['pending', 'processing', 'failed'] } },
-        { $set: { status: 'error', error: '管理员已人工放行', updatedAt } },
+        { $set: { status: 'error', claimToken: null, error: '管理员已人工放行', updatedAt } },
         { multi: true }
       ).catch(() => {})
       return { success: true }
@@ -35,11 +36,12 @@ export default defineEventHandler(async event => {
     if (await db.moderationTasks.findOne({ imageId: m._id, status: { $in: ['pending', 'processing', 'failed'] } })) {
       throw createError({ statusCode: 409, message: '正在自动重试，请稍后刷新' })
     }
+    const nextVersion = Number(m.moderationVersion || 0) + 1
     const result = await db.images.update({ _id: m._id, moderationStatus: 'failed', isDeleted: false },
-      { $set: { moderationStatus: 'pending', updatedAt } })
+      { $set: { moderationStatus: 'pending', moderationVersion: nextVersion, updatedAt } })
     if (result.numAffected) {
       try {
-        await createModerationTask(m._id, m.uuid, m.filename)
+        await createModerationTask(m._id, m.uuid, m.filename, nextVersion)
         return { success: true }
       } catch (error) {
         await db.images.update({ _id: m._id }, { $set: { moderationStatus: 'failed' } })

@@ -151,12 +151,27 @@ export const useMediaStore = defineStore('media', {
       this.selectedIds = []
     },
 
-    toggleSelectAll() {
+    toggleSelectAll(targetIds = null) {
+      if (Array.isArray(targetIds)) {
+        const allSelected = targetIds.length > 0 && targetIds.every(id => this.selectedIds.includes(id))
+        if (allSelected) {
+          const drop = new Set(targetIds)
+          this.selectedIds = this.selectedIds.filter(id => !drop.has(id))
+        } else {
+          this.selectedIds = [...new Set([...this.selectedIds, ...targetIds])]
+        }
+        return
+      }
       if (this.selectedIds.length === this.mediaItems.length) {
         this.selectedIds = []
       } else {
         this.selectedIds = this.mediaItems.map(item => item.id)
       }
+    },
+
+    keepOnlySelection(allowedIds = []) {
+      const keep = new Set(allowedIds)
+      this.selectedIds = this.selectedIds.filter(id => keep.has(id))
     }
   },
 

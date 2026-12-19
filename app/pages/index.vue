@@ -8,14 +8,20 @@
 
     <div
       v-if="authStore.isAuthenticated && mediaStore.hasSelection"
-      class="sticky top-20 z-30 mb-4 p-4 card flex items-center justify-between"
+      class="sticky top-20 z-30 mb-4 p-4 card flex flex-wrap items-center justify-between gap-3"
     >
-      <div class="flex items-center gap-4">
-        <button @click="mediaStore.toggleSelectAll" class="btn-secondary text-sm">
-          {{ mediaStore.isAllSelected ? '取消全选' : '选择已加载的 ' + mediaStore.mediaItems.length + ' 项' }}
+      <div class="flex flex-wrap items-center gap-3">
+        <button @click="handleToggleSelectVisible" class="btn-secondary text-sm">
+          {{ isFiltering
+            ? (isAllFilteredSelected ? '取消筛选内选择' : '选中筛选结果 (' + filteredMediaItems.length + ' 项)')
+            : (mediaStore.isAllSelected ? '取消全选' : '选择已加载的 ' + mediaStore.mediaItems.length + ' 项') }}
         </button>
         <span class="text-sm text-gray-600 dark:text-gray-400">
           已选择 {{ mediaStore.selectedIds.length }} 个媒体项
+        </span>
+        <span v-if="hiddenSelectedCount > 0" class="text-xs px-2 py-1 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+          其中 {{ hiddenSelectedCount }} 项当前被筛选隐藏
+          <button type="button" class="underline ml-1" @click="mediaStore.keepOnlySelection(filteredIds)">仅保留筛选内</button>
         </span>
       </div>
       <div class="flex items-center gap-2 flex-wrap justify-end">
@@ -121,7 +127,12 @@
       @close="showBatchDeleteModal = false"
       @confirm="handleBatchDelete"
     >
-      <p class="text-gray-600 dark:text-gray-400">确定要删除选中的 {{ mediaStore.selectedIds.length }} 个媒体项吗？可在统计页恢复，保留 30 天。</p>
+      <p class="text-gray-600 dark:text-gray-400">
+        确定要删除选中的 {{ mediaStore.selectedIds.length }} 个媒体项吗？可在统计页恢复，保留 30 天。
+      </p>
+      <p v-if="hiddenSelectedCount > 0" class="mt-2 text-sm text-amber-600 dark:text-amber-400">
+        注意：其中 {{ hiddenSelectedCount }} 项当前被筛选条件隐藏，也将一并移入回收站。
+      </p>
     </Modal>
 
     <Modal
@@ -153,7 +164,10 @@
         <div>
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">输出结果</label>
           <textarea :value="batchLinksText" rows="10" readonly class="input w-full font-mono text-sm"></textarea>
-          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">共 {{ mediaStore.selectedItems.length }} 条，私有和待审核媒体只提供有权限的账号可打开的查看页。</p>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+            共 {{ mediaStore.selectedItems.length }} 条，私有和待审核媒体只提供有权限的账号可打开的查看页。
+            <span v-if="hiddenSelectedCount > 0" class="text-amber-600 dark:text-amber-400">（含 {{ hiddenSelectedCount }} 项当前被筛选隐藏的媒体）</span>
+          </p>
         </div>
       </div>
     </Modal>
@@ -278,6 +292,8 @@ function updateColumnCount() {
   else columnCount.value = 2
 }
 
+const isFiltering = computed(() => Boolean(filterKeyword.value.trim()) || filterType.value !== 'all' || filterVisibility.value !== 'all')
+
 const filteredMediaItems = computed(() => {
   const kw = filterKeyword.value.trim().toLowerCase()
   return mediaStore.mediaItems.filter(item => {
@@ -287,6 +303,18 @@ const filteredMediaItems = computed(() => {
     return true
   })
 })
+
+const filteredIds = computed(() => filteredMediaItems.value.map(item => item.id))
+const isAllFilteredSelected = computed(() => filteredIds.value.length > 0 && filteredIds.value.every(id => mediaStore.selectedIds.includes(id)))
+const hiddenSelectedCount = computed(() => {
+  const visible = new Set(filteredIds.value)
+  return mediaStore.selectedIds.filter(id => !visible.has(id)).length
+})
+
+function handleToggleSelectVisible() {
+  if (isFiltering.value) mediaStore.toggleSelectAll(filteredIds.value)
+  else mediaStore.toggleSelectAll()
+}
 
 const mediaColumns = computed(() => {
   const columns = Array.from({ length: columnCount.value }, () => [])

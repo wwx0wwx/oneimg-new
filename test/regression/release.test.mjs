@@ -78,7 +78,7 @@ test('新建密钥可用，列表掩码，轮换可用，默认私有，明确�
   const range = await api(url, { headers: { Range: 'bytes=0-19' }, raw: true })
   assert.equal(range.status, 206)
   assert.equal((await range.arrayBuffer()).byteLength, 20)
-  assert.ok(range.headers.get('cache-control').includes('must-revalidate'))
+  assert.equal(range.headers.get('cache-control'), 'private, max-age=0, must-revalidate')
   const privRes = await api(first.json.data.url, { token, raw: true })
   assert.ok(privRes.headers.get('cache-control').includes('no-store'))
   await remove(pub.json.data.id)

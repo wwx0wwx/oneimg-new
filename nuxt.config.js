@@ -1,9 +1,17 @@
 import { readFileSync } from 'fs'
+import { execSync } from 'child_process'
 import { resolve } from 'path'
 
 // 在构建时读取 package.json 的版本号
 const packageJson = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf-8'))
 const appVersion = packageJson.version || '1.0.0'
+let buildRev = 'build'
+try {
+  buildRev = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'build'
+} catch {
+  buildRev = Date.now().toString(36)
+}
+const buildAssetsDir = process.env.NUXT_APP_BUILD_ASSETS_DIR || `/_nuxt/v${appVersion}-${buildRev}/`
 
 export default defineNuxtConfig({
   ssr: false, // 关闭服务端渲染，变成纯 SPA
@@ -47,6 +55,8 @@ export default defineNuxtConfig({
   },
 
   app: {
+    // 每次构建使用独立版本化资源目录，防止 CDN/浏览器缓存混用旧 JS 与新 CSS
+    buildAssetsDir,
     head: {
       htmlAttrs: { lang: 'zh-CN' },
       title: 'OneImg',

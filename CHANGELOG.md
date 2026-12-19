@@ -1,5 +1,14 @@
 ## Changelog
 
+### 2.3.10
+
+- **增量备份防静默损坏**：`scripts/backup.sh` 改为在停写源站独立生成 `SHA256SUMS`，`rsync` 启用 `--checksum` 核验硬链接复用候选，并在落盘前用源站独立清单逐项比对及核对文件集合；`scripts/restore.sh` 增加文件集合一致性校验，防止历史损坏快照污染新快照或夹带额外文件。
+- **静态资源目录版本化**：`nuxt.config.js` 自动按 `/_nuxt/v<version>-<gitSha>/` 隔离构建资源前缀（支持 `NUXT_APP_BUILD_ASSETS_DIR` 覆盖），彻底避免 Cloudflare/CDN 混用旧 JS chunk 与新 CSS 导致桌面导航消失。
+- **避免 CDN 覆写公开媒体缓存**：`/i/` 公开且已过审媒体改为 `private, max-age=0, must-revalidate` 配合 ETag/304，私有/待审/失败媒体继续保持 `private, no-store, max-age=0`；同步更新 README 缓存与并发槽位说明，修复 TIFF 预览临时文件异常残留。
+- **审核队列人工优先与版本并发保护**：`moderationQueue.js` 新增 `claimToken` 与 `moderationVersion` 条件写回，覆盖禁用/成功/失败/异常全部分支并等待崩溃恢复完成；迟到或过期结果不再覆盖管理员人工放行/取消违规，也不会误拉黑 IP 或发通知。`recover.post.js` 与 `unmark-nsfw.put.js` 同步递增版本并关闭在途任务。
+- **筛选后批量操作防误删**：首页开启筛选时按钮切换为「选中筛选结果 (M 项)」且仅操作筛选内条目；若选中集合含被筛选隐藏项，在操作栏、批量提取链接弹窗与批量删除确认框中显式提示数量并提供「仅保留筛选内」按钮。
+- **运维稳定性**：`upload-cap` 认证通道调优为 `2/2/2` 控制 5.4G 主机峰值内存；`scheduler.js` 持久化 `lastMaintenanceAt` 避免频繁重启无限延后每日维护，全部定时器补充 `unref()`。
+
 ### 2.3.9
 
 - **安全与 DoS 加固**：

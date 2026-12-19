@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, statSync } from 'fs'
-import { readFile, writeFile, rename } from 'fs/promises'
+import { readFile, writeFile, rename, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import { playbackUser } from '../../utils/playback.js'
 import { createHash } from 'crypto'
@@ -30,8 +30,13 @@ async function getOrBuildTiffPreview(filePath, filename) {
       .resize({ width: 2048, withoutEnlargement: true })
       .png()
       .toBuffer()
-    await writeFile(tmpPath, buffer)
-    await rename(tmpPath, cachePath)
+    try {
+      await writeFile(tmpPath, buffer)
+      await rename(tmpPath, cachePath)
+    } catch (err) {
+      await unlink(tmpPath).catch(() => {})
+      throw err
+    }
     return buffer
   })().finally(() => {
     activePreviewBuilds--
@@ -65,8 +70,10 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 404, message: '媒体文件不存在' })
     }
 
+    // 公开且已过审媒体使用 private, max-age=0, must-revalidate：
+    // 浏览器可本地缓存并经 ETag 命中 304，同时避免 CDN 覆写为长 TTL（如 4h/1y）导致软删除/撤回延迟
     const isPublicApproved = media.visibility !== 'private' && !['pending', 'failed'].includes(media.moderationStatus)
-    setHeader(event, 'Cache-Control', isPublicApproved ? 'public, max-age=0, must-revalidate' : 'private, no-store, max-age=0')
+    setHeader(event, 'Cache-Control', isPublicApproved ? 'private, max-age=0, must-revalidate' : 'private, no-store, max-age=0')
     setHeader(event, 'X-Content-Type-Options', 'nosniff')
 
     if (actualExt === 'tiff' && getQuery(event).preview === '1') {

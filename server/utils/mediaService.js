@@ -299,7 +299,8 @@ export async function createMediaRecord({
     updatedAt: new Date().toISOString(),
     moderationStatus: enableModeration && mediaType === 'image' ? 'pending' : 'skipped',
     moderationResult: enableModeration && mediaType === 'image' ? null : { skipped: true },
-    moderationChecked: !(enableModeration && mediaType === 'image')
+    moderationChecked: !(enableModeration && mediaType === 'image'),
+    moderationVersion: 0
   }
 
   try {

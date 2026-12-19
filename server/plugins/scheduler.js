@@ -38,8 +38,25 @@ async function dailyMaintenance() {
     if (removedTasks > 0) {
       console.log(`[Scheduler] 已清理 ${removedTasks} 条过期审核任务记录`)
     }
+    await db.settings.update(
+      { key: 'maintenanceState' },
+      { $set: { key: 'maintenanceState', value: { lastMaintenanceAt: new Date().toISOString() }, updatedAt: new Date().toISOString() } },
+      { upsert: true }
+    )
   } catch (error) {
     console.error('[Scheduler] 每日维护出错:', error)
+  }
+}
+
+async function checkOverdueMaintenance() {
+  try {
+    const state = await db.settings.findOne({ key: 'maintenanceState' })
+    const last = state?.value?.lastMaintenanceAt ? Date.parse(state.value.lastMaintenanceAt) : 0
+    if (!last || Date.now() - last >= DAILY_MAINTENANCE_INTERVAL) {
+      await dailyMaintenance()
+    }
+  } catch (error) {
+    console.error('[Scheduler] 检查过期维护任务失败:', error)
   }
 }
 
@@ -68,12 +85,16 @@ export default defineNitroPlugin(() => {
   console.log('[Scheduler] 内容审核任务处理器已启动')
 
   // 启动定时任务：每小时重试失败的审核任务
-  setInterval(() => {
+  const retryTimer = setInterval(() => {
     retryFailedModerationTasks()
   }, RETRY_FAILED_TASKS_INTERVAL)
+  retryTimer.unref?.()
   console.log('[Scheduler] 失败审核任务重试定时器已启动（每小时执行一次）')
 
-  // 每日维护：回收站过期清理 + 审核任务记录清理
-  setInterval(dailyMaintenance, DAILY_MAINTENANCE_INTERVAL)
+  // 每日维护：持久化 lastMaintenanceAt，避免频繁重启永久延后清理
+  const startupCheck = setTimeout(() => { checkOverdueMaintenance() }, 60 * 1000)
+  startupCheck.unref?.()
+  const maintTimer = setInterval(dailyMaintenance, DAILY_MAINTENANCE_INTERVAL)
+  maintTimer.unref?.()
   console.log(`[Scheduler] 每日维护已启动（回收站保留${RECYCLE_BIN_RETENTION_DAYS}天/审核任务保留${MODERATION_TASK_RETENTION_DAYS}天）`)
 })

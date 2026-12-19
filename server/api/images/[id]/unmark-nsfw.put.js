@@ -28,12 +28,14 @@ export default defineEventHandler(async (event) => {
       }
     }
 
+    const now = new Date().toISOString()
     const updateData = {
       isNsfw: false,
       moderationStatus: 'unmarked_by_admin',
-      unmarkedAt: new Date().toISOString(),
+      moderationVersion: Number(media.moderationVersion || 0) + 1,
+      unmarkedAt: now,
       unmarkedBy: admin.username,
-      updatedAt: new Date().toISOString()
+      updatedAt: now
     }
 
     if (media.isDeleted) {
@@ -46,6 +48,11 @@ export default defineEventHandler(async (event) => {
       { _id: id },
       { $set: updateData }
     )
+    await db.moderationTasks.update(
+      { imageId: id, status: { $in: ['pending', 'processing', 'failed'] } },
+      { $set: { status: 'error', claimToken: null, error: '管理员已取消违规标记', updatedAt: now } },
+      { multi: true }
+    ).catch(() => {})
 
     return {
       success: true,
