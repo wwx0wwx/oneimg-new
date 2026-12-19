@@ -1,8 +1,8 @@
-import { createReadStream, existsSync, statSync } from 'fs'
+import { existsSync, statSync } from 'fs'
 import { requireAdmin } from '../../../utils/auth.js'
 import { getMediaPath, getMimeTypeByExtension, normalizeExtension } from '../../../utils/media.js'
 import { getMediaByUuid } from '../../../utils/mediaService.js'
-import { applyRangeHeader } from '../../../utils/rangeResponse.js'
+import { applyRangeHeader, streamFileResponse } from '../../../utils/rangeResponse.js'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
       setHeader(event, 'Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
     }
 
-    return sendStream(event, createReadStream(filePath, options))
+    return streamFileResponse(event, filePath, options)
   } catch (error) {
     if (error.statusCode) throw error
     console.error('[Admin Preview] 获取媒体失败:', error)

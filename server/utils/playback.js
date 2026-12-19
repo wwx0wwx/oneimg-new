@@ -20,6 +20,9 @@ export function grantPlayback(event, uuid) {
   }
   const grant = grants.get(id)
   grant.until = Date.now() + 3600000
+  if (grant.videos.size >= 512 && !grant.videos.has(uuid)) {
+    grant.videos.delete(grant.videos.values().next().value)
+  }
   grant.videos.add(uuid)
   const isHttps = !!event.node.req.socket.encrypted
     || (process.env.TRUST_PROXY === '1' && getHeader(event, 'x-forwarded-proto') === 'https')

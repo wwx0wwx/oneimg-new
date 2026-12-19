@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { join, extname } from 'path'
 import { existsSync, mkdirSync, unlinkSync } from 'fs'
-import { writeFile } from 'fs/promises'
+import { writeFile, readdir, stat, unlink } from 'fs/promises'
 
 // 上传目录优先级与 db.js 的数据目录保持一致：
 // ONEIMG_DATA_DIR/uploads > 生产默认 /app/uploads > 开发默认 <cwd>/uploads
@@ -153,23 +153,75 @@ export async function probeVideo(filepath) {
   } catch { return {} }
 }
 
-// 按字节限制 JSON 上传，包括没有 Content-Length 的请求。
-export async function readUploadJson(event, maxBytes = 128 * 1024) {
+// 按字节限制 JSON 上传，包括没有 Content-Length 的请求；同时设置空闲超时与总超时，防止慢请求长期占满并发槽位。
+export async function readUploadJson(event, maxBytes = 128 * 1024, { idleTimeoutMs = 15000, totalTimeoutMs = 60000 } = {}) {
   const req = event.node.req
   const tooBig = () => createError({ statusCode: 413, message: '请求体超过限制，请使用表单上传文件' })
+  const timedOut = () => createError({ statusCode: 408, message: '上传超时，请重试' })
   if (Number(req.headers['content-length']) > maxBytes) throw tooBig()
-  let size = 0
-  const chunks = []
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    size += chunk.length
-    if (size > maxBytes) {
-      req.resume()
-      throw tooBig()
+
+  const raw = await new Promise((resolve, reject) => {
+    let size = 0
+    let settled = false
+    const chunks = []
+    let idleTimer = null
+
+    const finish = (err, val) => {
+      if (settled) return
+      settled = true
+      clearTimeout(totalTimer)
+      clearTimeout(idleTimer)
+      req.off('data', onData)
+      req.off('end', onEnd)
+      req.off('error', onError)
+      req.off('aborted', onAbort)
+      req.off('close', onClose)
+      if (err) reject(err)
+      else resolve(val)
     }
-    chunks.push(chunk)
-  }
+
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => {
+        req.destroy()
+        finish(timedOut())
+      }, idleTimeoutMs)
+      idleTimer.unref?.()
+    }
+
+    const totalTimer = setTimeout(() => {
+      req.destroy()
+      finish(timedOut())
+    }, totalTimeoutMs)
+    totalTimer.unref?.()
+    resetIdle()
+
+    const onData = (chunk) => {
+      resetIdle()
+      size += chunk.length
+      if (size > maxBytes) {
+        req.resume()
+        finish(tooBig())
+        return
+      }
+      chunks.push(chunk)
+    }
+    const onEnd = () => finish(null, Buffer.concat(chunks).toString('utf8'))
+    const onError = () => finish(createError({ statusCode: 400, message: '读取请求体失败' }))
+    const onAbort = () => finish(createError({ statusCode: 400, message: '上传连接已中断' }))
+    const onClose = () => {
+      if (!req.complete) onAbort()
+    }
+
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
+    req.on('aborted', onAbort)
+    req.on('close', onClose)
+  })
+
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const body = JSON.parse(raw)
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error()
     return body
   } catch {
@@ -191,24 +243,34 @@ export async function parseFormData(event, limit) {
   } catch { throw invalid() }
   return new Promise((resolve, reject) => {
     let file, visibility, size = 0, received = 0, failure, settled = false
+    let idleTimer = null
     const chunks = []
-    const timer = setTimeout(() => {
+    const abortOnTimeout = () => {
       finish(createError({ statusCode: 408, message: '上传超时，请重试' }))
       req.unpipe(parser)
       parser.destroy()
       req.destroy()
-    }, UPLOAD_TIMEOUT_MS)
+    }
+    const timer = setTimeout(abortOnTimeout, UPLOAD_TIMEOUT_MS)
     timer.unref?.()
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer)
+      idleTimer = setTimeout(abortOnTimeout, 30 * 1000)
+      idleTimer.unref?.()
+    }
+    resetIdle()
 
     const finish = (err, val) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(idleTimer)
       if (err) reject(err)
       else resolve(val)
     }
 
     req.on('data', chunk => {
+      resetIdle()
       received += chunk.length
       if (received > maxBytes + 65536) {
         req.unpipe(parser)
@@ -220,6 +282,12 @@ export async function parseFormData(event, limit) {
     req.on('aborted', () => {
       parser.destroy()
       finish(invalid())
+    })
+    req.on('close', () => {
+      if (!req.complete) {
+        parser.destroy()
+        finish(invalid())
+      }
     })
     parser.on('error', () => finish(invalid()))
     parser.on('filesLimit', () => { failure = invalid() })
@@ -262,6 +330,37 @@ export function deleteMediaFile(filename) {
     return true
   }
   return false
+}
+
+// 清理 cache/ 目录中已无原图对应的孤儿预览图，以及超过 1 小时的残留 .tmp 文件
+export async function cleanupOrphanPreviewCache() {
+  if (!existsSync(previewCacheDir)) return 0
+  let removed = 0
+  const now = Date.now()
+  const entries = await readdir(previewCacheDir).catch(() => [])
+  for (const name of entries) {
+    const fullPath = join(previewCacheDir, name)
+    if (name.endsWith('.tmp')) {
+      try {
+        const st = await stat(fullPath)
+        if (now - st.mtimeMs > 60 * 60 * 1000) {
+          await unlink(fullPath)
+          removed++
+        }
+      } catch {}
+      continue
+    }
+    if (name.endsWith('.preview.png')) {
+      const sourceName = name.slice(0, -'.preview.png'.length)
+      if (!sourceName || !existsSync(join(uploadsDir, sourceName))) {
+        try {
+          await unlink(fullPath)
+          removed++
+        } catch {}
+      }
+    }
+  }
+  return removed
 }
 
 

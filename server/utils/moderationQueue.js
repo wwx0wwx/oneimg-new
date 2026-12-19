@@ -88,6 +88,13 @@ async function processTask(task) {
       status: 'error',
       error: '媒体状态已变更，任务终止'
     })
+    if (image && image.isDeleted && image.moderationStatus === 'pending') {
+      const ver = Number(image.moderationVersion || 0)
+      await db.images.update(
+        { _id: image._id, isDeleted: true, moderationStatus: 'pending', ...versionMatch(ver) },
+        { $set: { moderationStatus: 'failed', moderationChecked: false, updatedAt: new Date().toISOString() } }
+      ).catch(() => {})
+    }
     return { success: true, retry: false }
   }
   const expectedVersion = Number(image.moderationVersion || 0)

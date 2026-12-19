@@ -415,17 +415,37 @@ export async function softDeleteMedia({ id, user }) {
     throw createError({ statusCode: 403, message: '无权删除该媒体' })
   }
 
+  const now = new Date().toISOString()
+  const setFields = {
+    isDeleted: true,
+    deletedAt: now,
+    deletedBy: user.username,
+    updatedAt: now
+  }
+  const hasPendingModeration = ['pending', 'failed'].includes(media.moderationStatus)
+  if (media.moderationStatus === 'pending') {
+    // 软删除待审核媒体时同步将状态转为 failed 并关闭在途任务：
+    // 1. 避免队列终止任务后残留 pending 无活跃任务（noTask > 0 导致严格校验/备份失败）；
+    // 2. 避免后续从回收站恢复后永久滞留在 pending 且无法在统计页人工处理。
+    setFields.moderationStatus = 'failed'
+    setFields.moderationChecked = false
+    setFields.moderationVersion = Number(media.moderationVersion || 0) + 1
+  } else if (media.moderationStatus === 'failed') {
+    setFields.moderationVersion = Number(media.moderationVersion || 0) + 1
+  }
+
   await db.images.update(
     { _id: id },
-    {
-      $set: {
-        isDeleted: true,
-        deletedAt: new Date().toISOString(),
-        deletedBy: user.username,
-        updatedAt: new Date().toISOString()
-      }
-    }
+    { $set: setFields }
   )
+
+  if (hasPendingModeration) {
+    await db.moderationTasks.update(
+      { imageId: id, status: { $in: ['pending', 'processing', 'failed'] } },
+      { $set: { status: 'error', claimToken: null, error: '媒体已移入回收站，审核任务终止', updatedAt: now } },
+      { multi: true }
+    ).catch(() => {})
+  }
 }
 
 export async function batchSoftDeleteMedia({ ids, user }) {

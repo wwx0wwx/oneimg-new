@@ -65,30 +65,61 @@ const ipBlacklist = new Datastore({
   autoload: true
 })
 
+// 累计写操作达到阈值后自动触发 NeDB 原子压缩，避免长期不重启时 .db 追加日志无限膨胀
+const COMPACT_AFTER_WRITES = 200
+
 // Promise 化数据库操作
-const promisify = (db) => ({
-  findOne: (query) => db.findOneAsync(query),
-  find: (query) => db.findAsync(query),
-  // 分页查询（排序/跳过/限量下推到存储层，避免全表读入内存再切片）
-  findPage: (query, { sort, skip = 0, limit = 0 } = {}) =>
-    new Promise((resolve, reject) => {
-      let cursor = db.find(query)
-      if (sort) cursor = cursor.sort(sort)
-      if (skip > 0) cursor = cursor.skip(skip)
-      if (limit > 0) cursor = cursor.limit(limit)
-      cursor.exec((err, docs) => (err ? reject(err) : resolve(docs)))
-    }),
-  insert: (doc) => db.insertAsync(doc),
-  update: (query, update, options = {}) => db.updateAsync(query, update, options),
-  remove: (query, options = {}) => db.removeAsync(query, options),
-  count: (query) => db.countAsync(query),
-  ensureIndex: (options) => db.ensureIndexAsync(options)
-})
+const promisify = (rawDb, name) => {
+  let writesSinceCompact = 0
+  let compacting = false
+
+  const compact = async () => {
+    if (compacting) return
+    compacting = true
+    writesSinceCompact = 0
+    try {
+      await rawDb.compactDatafileAsync()
+    } catch (err) {
+      console.error(`[Database] 压缩 ${name}.db 失败:`, err?.message || err)
+    } finally {
+      compacting = false
+    }
+  }
+
+  const trackWrite = (fn) => async (...args) => {
+    const res = await fn(...args)
+    writesSinceCompact++
+    if (writesSinceCompact >= COMPACT_AFTER_WRITES && !compacting) {
+      compact()
+    }
+    return res
+  }
+
+  return {
+    findOne: (query) => rawDb.findOneAsync(query),
+    find: (query) => rawDb.findAsync(query),
+    // 分页查询（排序/跳过/限量下推到存储层，避免全表读入内存再切片）
+    findPage: (query, { sort, skip = 0, limit = 0 } = {}) =>
+      new Promise((resolve, reject) => {
+        let cursor = rawDb.find(query)
+        if (sort) cursor = cursor.sort(sort)
+        if (skip > 0) cursor = cursor.skip(skip)
+        if (limit > 0) cursor = cursor.limit(limit)
+        cursor.exec((err, docs) => (err ? reject(err) : resolve(docs)))
+      }),
+    insert: trackWrite((doc) => rawDb.insertAsync(doc)),
+    update: trackWrite((query, update, options = {}) => rawDb.updateAsync(query, update, options)),
+    remove: trackWrite((query, options = {}) => rawDb.removeAsync(query, options)),
+    count: (query) => rawDb.countAsync(query),
+    ensureIndex: (options) => rawDb.ensureIndexAsync(options),
+    compact
+  }
+}
 
 // 单进程缓存只在媒体库未发生写入时有效。
 let generation = 0
 export function mediaGeneration() { return generation }
-const mediaDb = promisify(images)
+const mediaDb = promisify(images, 'media')
 for (const op of ['insert', 'update', 'remove']) {
   const write = mediaDb[op]
   mediaDb[op] = async (...args) => {
@@ -97,12 +128,18 @@ for (const op of ['insert', 'update', 'remove']) {
 }
 
 export const db = {
-  users: promisify(users),
+  users: promisify(users, 'users'),
   images: mediaDb,
-  apikeys: promisify(apikeys),
-  settings: promisify(settings),
-  moderationTasks: promisify(moderationTasks),
-  ipBlacklist: promisify(ipBlacklist)
+  apikeys: promisify(apikeys, 'apikeys'),
+  settings: promisify(settings, 'settings'),
+  moderationTasks: promisify(moderationTasks, 'moderation_tasks'),
+  ipBlacklist: promisify(ipBlacklist, 'ip_blacklist')
+}
+
+export async function compactAllDatabases() {
+  for (const store of Object.values(db)) {
+    await store.compact()
+  }
 }
 
 let dbReadyPromise = null

@@ -1,4 +1,5 @@
-import db from '../utils/db.js'
+import db, { compactAllDatabases } from '../utils/db.js'
+import { cleanupOrphanPreviewCache } from '../utils/media.js'
 import { removeMediaVersion } from '../utils/mediaService.js'
 import { startProcessor as startModerationProcessor, retryFailedTasks } from '../utils/moderationQueue.js'
 
@@ -7,13 +8,18 @@ const RETRY_FAILED_TASKS_INTERVAL = 60 * 60 * 1000  // 1 小时
 const DAILY_MAINTENANCE_INTERVAL = 24 * 60 * 60 * 1000  // 1 天
 const RECYCLE_BIN_RETENTION_DAYS = 30                  // 回收站保留天数
 const MODERATION_TASK_RETENTION_DAYS = 7               // 已完结审核任务保留天数
+let isMaintenanceRunning = false
 
 /**
  * 每日维护：
  * - 清空回收站中软删除超过保留期的媒体（物理文件 + 记录）
  * - 清理已完结（completed/error）超过保留期的审核任务记录，防止无限累积
+ * - 清理 cache/ 目录中已无原图的孤儿预览和过期临时文件
+ * - 压缩 NeDB 追加日志，防止长期不重启导致 .db 文件持续膨胀
  */
 async function dailyMaintenance() {
+  if (isMaintenanceRunning) return
+  isMaintenanceRunning = true
   try {
     const mediaCutoff = new Date(Date.now() - RECYCLE_BIN_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
     const expired = await db.images.find({ isDeleted: true, deletedAt: { $lt: mediaCutoff } })
@@ -38,13 +44,20 @@ async function dailyMaintenance() {
     if (removedTasks > 0) {
       console.log(`[Scheduler] 已清理 ${removedTasks} 条过期审核任务记录`)
     }
+    const removedCache = await cleanupOrphanPreviewCache()
+    if (removedCache > 0) {
+      console.log(`[Scheduler] 已清理 ${removedCache} 个孤儿或过期预览缓存文件`)
+    }
     await db.settings.update(
       { key: 'maintenanceState' },
       { $set: { key: 'maintenanceState', value: { lastMaintenanceAt: new Date().toISOString() }, updatedAt: new Date().toISOString() } },
       { upsert: true }
     )
+    await compactAllDatabases()
   } catch (error) {
     console.error('[Scheduler] 每日维护出错:', error)
+  } finally {
+    isMaintenanceRunning = false
   }
 }
 

@@ -47,7 +47,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 429, message: `导入请求过于频繁，请 ${rl.retryAfter ?? 60} 秒后重试` })
     }
 
-    const body = await readUploadJson(event)
+    const body = await readUploadJson(event, 128 * 1024, { idleTimeoutMs: 15000, totalTimeoutMs: 30000 })
     const { url, returnBase64 = false } = body
 
     if (!url) {
@@ -74,35 +74,48 @@ export default defineEventHandler(async (event) => {
 
     const results = []
     const errors = []
+    const abortController = new AbortController()
+    const onDisconnect = () => {
+      if (!event.node.res.writableEnded) abortController.abort()
+    }
+    event.node.res.once('close', onDisconnect)
 
-    for (let i = 0; i < urls.length; i++) {
-      const currentUrl = urls[i]
-      if (i > 0) {
-        await new Promise(resolve => setTimeout(resolve, 300))
+    try {
+      for (let i = 0; i < urls.length; i++) {
+        if (abortController.signal.aborted) break
+        const currentUrl = urls[i]
+        if (i > 0) {
+          await new Promise(resolve => setTimeout(resolve, 300))
+          if (abortController.signal.aborted) break
+        }
+
+        try {
+          const responseData = await importMediaFromUrl({
+            event,
+            url: currentUrl,
+            owner,
+            ownerRole: owner?.role || USER_ROLES.USER,
+            uploadedByType,
+            // 管理员 URL 导入不再硬编码 public，与 multipart 上传一致走默认可见性
+            visibility: body.visibility === 'public' ? 'public' : 'private',
+            uploadConfig,
+            enableModeration: moderationEnabled,
+            returnBase64,
+            apiKeyId,
+            signal: abortController.signal
+          })
+
+          results.push({ success: true, data: responseData })
+        } catch (error) {
+          if (abortController.signal.aborted) break
+          errors.push({
+            success: false,
+            error: error.statusCode ? error.message : '导入失败，请稍后重试'
+          })
+        }
       }
-
-      try {
-        const responseData = await importMediaFromUrl({
-          event,
-          url: currentUrl,
-          owner,
-          ownerRole: owner?.role || USER_ROLES.USER,
-          uploadedByType,
-          // 管理员 URL 导入不再硬编码 public，与 multipart 上传一致走默认可见性
-          visibility: body.visibility === 'public' ? 'public' : 'private',
-          uploadConfig,
-          enableModeration: moderationEnabled,
-          returnBase64,
-          apiKeyId
-        })
-
-        results.push({ success: true, data: responseData })
-      } catch (error) {
-        errors.push({
-          success: false,
-          error: error.statusCode ? error.message : '导入失败，请稍后重试'
-        })
-      }
+    } finally {
+      event.node.res.off('close', onDisconnect)
     }
 
     if (isArrayUrl) {

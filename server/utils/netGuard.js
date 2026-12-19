@@ -223,6 +223,21 @@ export function pinnedFetch(rawUrl, { method = 'GET', headers = {}, body = null,
         return cb(null, addr.ip, addr.family)
       }
 
+      let settled = false
+      let deadlineTimer = null
+      const finishResolve = (val) => {
+        if (settled) return
+        settled = true
+        clearTimeout(deadlineTimer)
+        resolve(val)
+      }
+      const finishReject = (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(deadlineTimer)
+        reject(err)
+      }
+
       const req = client.request(url, { method, headers, lookup: pinnedLookup }, (res) => {
         const chunks = []
         let received = 0
@@ -230,20 +245,27 @@ export function pinnedFetch(rawUrl, { method = 'GET', headers = {}, body = null,
           received += chunk.length
           if (received > maxBytes) {
             req.destroy()
-            reject(new Error('响应体积超过上限'))
+            finishReject(new Error('响应体积超过上限'))
             return
           }
           chunks.push(chunk)
         })
-        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
-        res.on('error', reject)
+        res.on('end', () => finishResolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+        res.on('error', finishReject)
       })
+
+      // 同时约束单次读写空闲超时与整次请求墙钟总超时，防止慢速滴流响应卡死审核队列或通知通道
+      deadlineTimer = setTimeout(() => {
+        req.destroy()
+        finishReject(new Error('请求超时'))
+      }, timeoutMs)
+      deadlineTimer.unref?.()
 
       req.setTimeout(timeoutMs, () => {
         req.destroy()
-        reject(new Error('请求超时'))
+        finishReject(new Error('请求超时'))
       })
-      req.on('error', reject)
+      req.on('error', finishReject)
       if (body !== null && body !== undefined) {
         req.write(body)
       }

@@ -37,7 +37,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 429, message: `导入请求过于频繁，请 ${rl.retryAfter ?? 60} 秒后重试` })
     }
 
-    const body = await readUploadJson(event)
+    const body = await readUploadJson(event, 128 * 1024, { idleTimeoutMs: 15000, totalTimeoutMs: 30000 })
     const { urls } = body
 
     if (!urls || !Array.isArray(urls) || urls.length === 0) {

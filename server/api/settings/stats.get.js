@@ -24,9 +24,11 @@ export default defineEventHandler(async (event) => {
     }
 
     const stats = await getMediaStats()
-    generation = current
-    statsCache = stats
-    statsCacheTime = now
+    if (current === mediaGeneration()) {
+      generation = current
+      statsCache = stats
+      statsCacheTime = now
+    }
 
     return {
       success: true,

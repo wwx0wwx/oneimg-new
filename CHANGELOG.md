@@ -1,5 +1,13 @@
 ## Changelog
 
+### 2.3.11
+
+- **修复媒体流中断导致的文件描述符永久泄漏（严重）**：新增 `streamFileResponse`（基于 `stream.pipeline` 与响应 `close` 事件主动 `destroy()` ReadStream，并对 `HEAD` 请求零句柄直返、安全处理 `ENOENT`），替换 `/i/` 与 `/api/images/preview/` 中的 `h3.sendStream`；彻底解决视频拖拽 `Range` 或客户端中止下载导致 `uploads/` 文件句柄和请求闭包永久累积、长期运行触发 `EMFILE` 的问题。
+- **修复软删除待审核图片破坏备份并卡死恢复**：`softDeleteMedia` 软删 `pending` 媒体时同步转为 `failed`、递增 `moderationVersion` 并关闭在途任务，`moderationQueue` 亦补充删除兜底同步；彻底消除 `check-data.mjs --strict` 的 `noTask > 0` 导致的备份中断，且从回收站恢复后可在统计页正常人工放行或重新送审。
+- **NeDB 长期在线自动压缩**：`server/utils/db.js` 为每个存储增加按写入阈值（200 次写）触发的原子压缩与 `compactAllDatabases()`，并在 `scheduler.js` 每日维护中统一执行（含防重入互斥），避免长期不重启导致 `.db` 追加日志持续膨胀。
+- **修复 TIFF 预览与永久删除竞态残留缓存**：`getOrBuildTiffPreview` 写盘前后复核源文件是否存在，避免原图已被永久删除仍落盘孤儿预览；新增 `cleanupOrphanPreviewCache()` 接入每日维护清理孤儿预览与超过 1 小时的 `.tmp` 文件。
+- **上传与出站慢连接超时与断连中止**：`readUploadJson` 与 `parseFormData` 均补充空闲超时 + 总超时双保护并兼容 Node `close` 事件；`urlImport` 与 `pinnedFetch` 补充墙钟总超时防慢速滴流卡死队列或并发槽位；`POST /api/upload/url` 补齐客户端断连 `AbortController`；`stats.get.js` 增加写回并发代数校验，`playback.js` 限制单会话授权视频集合上限。
+
 ### 2.3.10
 
 - **增量备份防静默损坏**：`scripts/backup.sh` 改为在停写源站独立生成 `SHA256SUMS`，`rsync` 启用 `--checksum` 核验硬链接复用候选，并在落盘前用源站独立清单逐项比对及核对文件集合；`scripts/restore.sh` 增加文件集合一致性校验，防止历史损坏快照污染新快照或夹带额外文件。

@@ -127,7 +127,11 @@ export default defineEventHandler(async (event) => {
     const contentType = getHeader(event, 'content-type') || ''
 
     if (contentType.includes('application/json')) {
-      const body = await readUploadJson(event, Math.min(16 * 1024 * 1024, Math.ceil(getMaxFileSizeForRole(policy, role) * 4 / 3) + 65536))
+      const body = await readUploadJson(
+        event,
+        Math.min(16 * 1024 * 1024, Math.ceil(getMaxFileSizeForRole(policy, role) * 4 / 3) + 65536),
+        { idleTimeoutMs: 15000, totalTimeoutMs: 120000 }
+      )
       if (body.visibility === 'public') visibility = 'public'
       if (body.base64) {
         try {

@@ -9,6 +9,7 @@ import { nameFromUrl } from '../../shared/mediaFormats.js'
 import { sendUploadNotification } from '../notification/index.js'
 
 const URL_IMPORT_TIMEOUT = 15000
+const URL_IMPORT_TOTAL_TIMEOUT = 60000
 const MAX_REMOTE_FILE_SIZE = 100 * 1024 * 1024
 // 服务端批量导入上限（与前端一致，防止绕过前端限制）
 export const MAX_URL_IMPORT_BATCH = 20
@@ -97,7 +98,14 @@ function downloadWithPinnedIp(url, ip, family, headers, maxBytes, signal) {
       req.destroy()
       fail(new Error('导入已取消'))
     }
+    const deadlineTimer = setTimeout(() => {
+      req.destroy()
+      fail(new Error('下载超时'))
+    }, URL_IMPORT_TOTAL_TIMEOUT)
+    deadlineTimer.unref?.()
+
     const cleanup = () => {
+      clearTimeout(deadlineTimer)
       if (signal) signal.removeEventListener('abort', onAbort)
     }
     if (signal) signal.addEventListener('abort', onAbort, { once: true })

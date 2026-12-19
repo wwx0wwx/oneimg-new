@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'fs'
+import { existsSync, statSync } from 'fs'
 import { readFile, writeFile, rename, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import { playbackUser } from '../../utils/playback.js'
@@ -6,7 +6,7 @@ import { createHash } from 'crypto'
 import { getAuthUser } from '../../utils/auth.js'
 import { MAX_INPUT_PIXELS, getMediaPath, getPreviewCachePath, getMimeTypeByExtension, normalizeExtension } from '../../utils/media.js'
 import { assertMediaAccess } from '../../utils/mediaService.js'
-import { applyRangeHeader } from '../../utils/rangeResponse.js'
+import { applyRangeHeader, streamFileResponse } from '../../utils/rangeResponse.js'
 
 const inFlightPreviews = new Map()
 let activePreviewBuilds = 0
@@ -30,9 +30,16 @@ async function getOrBuildTiffPreview(filePath, filename) {
       .resize({ width: 2048, withoutEnlargement: true })
       .png()
       .toBuffer()
+    // 写盘前复核源文件是否仍在：避免预览生成期间原图被永久删除而残留孤儿缓存文件
+    if (!existsSync(filePath)) {
+      return buffer
+    }
     try {
       await writeFile(tmpPath, buffer)
       await rename(tmpPath, cachePath)
+      if (!existsSync(filePath)) {
+        await unlink(cachePath).catch(() => {})
+      }
     } catch (err) {
       await unlink(tmpPath).catch(() => {})
       throw err
@@ -107,7 +114,7 @@ export default defineEventHandler(async (event) => {
       setHeader(event, 'Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
     }
 
-    return sendStream(event, createReadStream(filePath, options))
+    return streamFileResponse(event, filePath, options)
   } catch (error) {
     if (error.statusCode) throw error
     console.error('[Media] 获取媒体失败:', error)
